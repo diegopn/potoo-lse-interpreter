@@ -683,7 +683,7 @@ enum Stmt {
     Terminate,
     Jump(i64),
     For {
-        body_label: i64,
+        end_label: i64,
         variable: String,
         start: Expr,
         step: Expr,
@@ -1242,7 +1242,7 @@ fn parse_procedures(
 
 #[derive(Clone, Debug)]
 struct ForLoopState {
-    body_label: i64,
+    end_label: i64,
     variable: String,
     current: f64,
     step: f64,
@@ -1964,13 +1964,13 @@ fn parse_for_statement(source: &str, line: usize) -> Result<Stmt, Vec<Diagnostic
             message: "étiquette attendue après FAIRE".into(),
         }]);
     };
-    let body_label = target.trim().parse().map_err(|_| {
+    let end_label = target.trim().parse().map_err(|_| {
         vec![Diagnostic {
             span: Span { line, column: 7 },
             message: "étiquette numérique attendue après FAIRE".into(),
         }]
     })?;
-    if !(1..=32_767).contains(&body_label) {
+    if !(1..=32_767).contains(&end_label) {
         return Err(vec![Diagnostic {
             span: Span { line, column: 7 },
             message: "le numéro de ligne doit être compris entre 1 et 32767".into(),
@@ -2050,7 +2050,7 @@ fn parse_for_statement(source: &str, line: usize) -> Result<Stmt, Vec<Diagnostic
         )
     };
     Ok(Stmt::For {
-        body_label,
+        end_label,
         variable: variable.to_owned(),
         start,
         step: step_expression,
@@ -2839,7 +2839,7 @@ impl<H: Host> Interpreter<H> {
             }
             if !jumped {
                 let loop_header = self.loop_states.iter().find_map(|(header, state)| {
-                    (header.0 == self.frames.len() && state.body_label == line.label)
+                    (header.0 == self.frames.len() && state.end_label == line.label)
                         .then_some(header.1)
                 });
                 if let Some(header) = loop_header {
@@ -3039,7 +3039,7 @@ impl<H: Host> Interpreter<H> {
             }
             Stmt::Jump(label) => Ok(Flow::Jump(*label)),
             Stmt::For {
-                body_label,
+                end_label,
                 variable,
                 start,
                 step,
@@ -3061,7 +3061,7 @@ impl<H: Host> Interpreter<H> {
                     }
                     (
                         ForLoopState {
-                            body_label: *body_label,
+                            end_label: *end_label,
                             variable: variable.to_ascii_lowercase(),
                             current,
                             step: increment,
@@ -3104,11 +3104,10 @@ impl<H: Host> Interpreter<H> {
                     }
                 };
                 if continues {
-                    let target = state.body_label;
                     self.loop_states.insert(loop_key, state);
-                    Ok(Flow::Jump(target))
-                } else {
                     Ok(Flow::Next)
+                } else {
+                    Ok(Flow::Jump(state.end_label))
                 }
             }
             Stmt::If(condition, yes, no) => {
