@@ -3760,20 +3760,7 @@ impl<H: Host> Interpreter<H> {
                 let text = as_text(self.eval(&args[0])?)?;
                 let start = as_index(self.eval(&args[1])?)?;
                 let needle = as_text(self.eval(&args[2])?)?;
-                let chars: Vec<char> = text.chars().collect();
-                if start > chars.len() + 1 {
-                    return Ok(Value::Real(0.0));
-                }
-                if needle.is_empty() {
-                    return Ok(Value::Real(start as f64));
-                }
-                let pattern: Vec<char> = needle.chars().collect();
-                let found = chars[start - 1..]
-                    .windows(pattern.len())
-                    .position(|w| w == pattern.as_slice());
-                Ok(Value::Real(
-                    found.map(|p| (start + p) as f64).unwrap_or(0.0),
-                ))
+                Ok(Value::Real(find_text_position(&text, &needle, start) as f64))
             }
             "RCC" => self.compare_text(args),
             "SCH" => self.substring_function(args),
@@ -3810,15 +3797,16 @@ impl<H: Host> Interpreter<H> {
         let source = as_text(self.eval(&args[0])?)?;
         let start = as_index(self.eval(&args[1])?)?;
         let criterion = self.eval(&args[2])?;
-        let chars: Vec<char> = source.chars().collect();
-        let (begin, end) = substring_bounds(&chars, start, criterion)?;
+        let bounds = substring_bounds(&source, start, criterion)?;
         if args.len() == 4 {
             let Expr::Variable(name) = &args[3] else {
                 return Err(fail("δ doit être un identificateur numérique"));
             };
-            self.assign_numeric_output(name, (end + 1) as f64)?;
+            self.assign_numeric_output(name, (bounds.end + 1) as f64)?;
         }
-        Ok(Value::Text(chars[begin..end].iter().collect()))
+        Ok(Value::Text(
+            source[bounds.byte_begin..bounds.byte_end].to_owned(),
+        ))
     }
     fn compare_text(&mut self, args: &[Expr]) -> Result<Value, RuntimeError> {
         if !(2..=3).contains(&args.len()) {
@@ -3877,15 +3865,19 @@ impl<H: Host> Interpreter<H> {
         }
         let source = as_text(self.eval(&args[0])?)?;
         let start = as_index(self.eval(&args[1])?)?;
-        let chars: Vec<char> = source.chars().collect();
         let end = if let Some(criterion) = args.get(2) {
             let criterion = self.eval(criterion)?;
-            substring_bounds(&chars, start, criterion)?.1
+            substring_bounds(&source, start, criterion)?.end
         } else {
-            let begin = start.saturating_sub(1).min(chars.len());
-            (begin..chars.len())
-                .find(|index| !chars[*index].is_alphabetic())
-                .unwrap_or(chars.len())
+            let character_count = source.chars().count();
+            let begin = start.saturating_sub(1).min(character_count);
+            source
+                .chars()
+                .enumerate()
+                .skip(begin)
+                .find(|(_, character)| !character.is_alphabetic())
+                .map(|(index, _)| index)
+                .unwrap_or(character_count)
         };
         Ok(Value::Real((end + 1) as f64))
     }
@@ -3895,10 +3887,15 @@ impl<H: Host> Interpreter<H> {
         let start = as_index(self.eval(&args[1])?)?;
         let criterion = self.eval(&args[2])?;
         let replacement = as_text(self.eval(&args[3])?)?;
-        let mut chars: Vec<char> = source.chars().collect();
-        let (begin, end) = substring_bounds(&chars, start, criterion)?;
-        chars.splice(begin..end, replacement.chars());
-        Ok(Value::Text(chars.into_iter().collect()))
+        let bounds = substring_bounds(&source, start, criterion)?;
+        let retained_length = source
+            .len()
+            .saturating_sub(bounds.byte_end - bounds.byte_begin);
+        let mut modified = String::with_capacity(retained_length.saturating_add(replacement.len()));
+        modified.push_str(&source[..bounds.byte_begin]);
+        modified.push_str(&replacement);
+        modified.push_str(&source[bounds.byte_end..]);
+        Ok(Value::Text(modified))
     }
     fn skip_function(&mut self, args: &[Expr]) -> Result<Value, RuntimeError> {
         if !(2..=3).contains(&args.len()) {
@@ -3906,25 +3903,11 @@ impl<H: Host> Interpreter<H> {
         }
         let text = as_text(self.eval(&args[0])?)?;
         let start = as_index(self.eval(&args[1])?)?;
-        let chars: Vec<char> = text.chars().collect();
-        let position = if let Some(skipped) = args.get(2) {
-            let skipped = as_text(self.eval(skipped)?)?;
-            let set: HashSet<char> = skipped.chars().collect();
-            chars
-                .iter()
-                .enumerate()
-                .skip(start.saturating_sub(1))
-                .find(|(_, character)| !set.contains(character))
-                .map(|(index, _)| index + 1)
-        } else {
-            chars
-                .iter()
-                .enumerate()
-                .skip(start.saturating_sub(1))
-                .find(|(_, character)| !character.is_alphabetic())
-                .map(|(index, _)| index + 1)
-        }
-        .unwrap_or(chars.len() + 1);
+        let skipped = match args.get(2) {
+            Some(expression) => Some(as_text(self.eval(expression)?)?),
+            None => None,
+        };
+        let position = skip_text_position(&text, start, skipped.as_deref());
         Ok(Value::Real(position as f64))
     }
     fn letters_function(&mut self, args: &[Expr]) -> Result<Value, RuntimeError> {
@@ -3933,22 +3916,16 @@ impl<H: Host> Interpreter<H> {
         }
         let source = as_text(self.eval(&args[0])?)?;
         let start = as_index(self.eval(&args[1])?)?;
-        let chars: Vec<char> = source.chars().collect();
-        let mut begin = (start - 1).min(chars.len());
-        while begin < chars.len() && !chars[begin].is_alphabetic() {
-            begin += 1;
-        }
-        let mut end = begin;
-        while end < chars.len() && chars[end].is_alphabetic() {
-            end += 1;
-        }
+        let bounds = letter_sequence_bounds(&source, start);
         if args.len() == 3 {
             let Expr::Variable(name) = &args[2] else {
                 return Err(fail("δ doit être un identificateur numérique"));
             };
-            self.assign_numeric_output(name, (end + 1) as f64)?;
+            self.assign_numeric_output(name, (bounds.end + 1) as f64)?;
         }
-        Ok(Value::Text(chars[begin..end].iter().collect()))
+        Ok(Value::Text(
+            source[bounds.byte_begin..bounds.byte_end].to_owned(),
+        ))
     }
     fn numeric_conversion(&mut self, args: &[Expr]) -> Result<Value, RuntimeError> {
         if !(2..=3).contains(&args.len()) {
@@ -3956,35 +3933,12 @@ impl<H: Host> Interpreter<H> {
         }
         let source = as_text(self.eval(&args[0])?)?;
         let start = as_index(self.eval(&args[1])?)?;
-        let chars: Vec<char> = source.chars().collect();
-        let mut end = (start - 1).min(chars.len());
-        if end < chars.len() && matches!(chars[end], '+' | '-') {
-            end += 1;
-        }
-        let mut digits = 0;
-        while end < chars.len() && chars[end].is_ascii_digit() {
-            end += 1;
-            digits += 1;
-        }
-        if end < chars.len() && chars[end] == '.' {
-            end += 1;
-            while end < chars.len() && chars[end].is_ascii_digit() {
-                end += 1;
-                digits += 1;
-            }
-        }
-        if digits == 0 {
-            return Err(fail("CNB n'a trouvé aucun nombre"));
-        }
-        let number: String = chars[start.saturating_sub(1)..end].iter().collect();
-        let value: f64 = number
-            .parse()
-            .map_err(|_| fail("nombre incorrect dans CNB"))?;
+        let (value, next_position) = parse_numeric_prefix(&source, start)?;
         if let Some(cursor) = args.get(2) {
             let Expr::Variable(name) = cursor else {
                 return Err(fail("δ doit être un identificateur numérique"));
             };
-            self.assign_numeric_output(name, (end + 1) as f64)?;
+            self.assign_numeric_output(name, next_position as f64)?;
         }
         Ok(Value::Real(value))
     }
@@ -4135,25 +4089,54 @@ fn require_graphic_object<'a>(
     }
 }
 
+struct TextBounds {
+    end: usize,
+    byte_begin: usize,
+    byte_end: usize,
+}
+
 fn substring_bounds(
-    chars: &[char],
+    source: &str,
     start: usize,
     criterion: Value,
-) -> Result<(usize, usize), RuntimeError> {
-    let begin = start.saturating_sub(1).min(chars.len());
-    let end = match criterion {
+) -> Result<TextBounds, RuntimeError> {
+    let (begin, byte_begin) = source
+        .char_indices()
+        .enumerate()
+        .nth(start.saturating_sub(1))
+        .map(|(index, (byte_index, _))| (index, byte_index))
+        .unwrap_or_else(|| (source.chars().count(), source.len()));
+    let suffix = &source[byte_begin..];
+    let (end, byte_end) = match criterion {
         Value::Real(length) => {
             let length = as_integer(Value::Real(length))?;
             if length < 0 {
                 return Err(fail("longueur de sous-chaîne négative"));
             }
-            begin.saturating_add(length as usize).min(chars.len())
+            let mut end = begin;
+            let mut byte_end = byte_begin;
+            for (offset, (relative_byte, character)) in suffix.char_indices().enumerate() {
+                if offset == length as usize {
+                    byte_end = byte_begin + relative_byte;
+                    break;
+                }
+                end = end.saturating_add(1);
+                byte_end = byte_begin + relative_byte + character.len_utf8();
+            }
+            (end, byte_end)
         }
         Value::Text(delimiters) => {
             let set: HashSet<char> = delimiters.chars().collect();
-            (begin..chars.len())
-                .find(|index| set.contains(&chars[*index]))
-                .unwrap_or(chars.len())
+            let mut end = begin;
+            let mut byte_end = byte_begin;
+            for (relative_byte, character) in suffix.char_indices() {
+                if set.contains(&character) {
+                    break;
+                }
+                end = end.saturating_add(1);
+                byte_end = byte_begin + relative_byte + character.len_utf8();
+            }
+            (end, byte_end)
         }
         _ => {
             return Err(fail(
@@ -4161,7 +4144,47 @@ fn substring_bounds(
             ));
         }
     };
-    Ok((begin, end))
+    Ok(TextBounds {
+        end,
+        byte_begin,
+        byte_end,
+    })
+}
+
+fn letter_sequence_bounds(source: &str, start: usize) -> TextBounds {
+    let search_start = start.saturating_sub(1);
+    let mut bounds = TextBounds {
+        end: 0,
+        byte_begin: source.len(),
+        byte_end: source.len(),
+    };
+    let mut found = false;
+    let mut character_count = 0;
+
+    for (index, (byte_index, character)) in source.char_indices().enumerate() {
+        character_count = index + 1;
+        if index < search_start {
+            continue;
+        }
+        if !found {
+            if character.is_alphabetic() {
+                found = true;
+                bounds.byte_begin = byte_index;
+                bounds.end = index + 1;
+                bounds.byte_end = byte_index + character.len_utf8();
+            }
+        } else if character.is_alphabetic() {
+            bounds.end = index + 1;
+            bounds.byte_end = byte_index + character.len_utf8();
+        } else {
+            break;
+        }
+    }
+
+    if !found {
+        bounds.end = character_count;
+    }
+    bounds
 }
 
 fn as_real(value: Value) -> Result<f64, RuntimeError> {
@@ -4193,6 +4216,143 @@ fn as_text(value: Value) -> Result<String, RuntimeError> {
         Ok(s)
     } else {
         Err(fail("une chaîne est attendue"))
+    }
+}
+
+fn find_text_position(text: &str, needle: &str, start: usize) -> usize {
+    if start == 0 {
+        return 0;
+    }
+
+    let byte_start = match text.char_indices().nth(start - 1) {
+        Some((byte_index, _)) => byte_index,
+        None => {
+            return if needle.is_empty() && start == text.chars().count().saturating_add(1) {
+                start
+            } else {
+                0
+            };
+        }
+    };
+    let suffix = &text[byte_start..];
+    suffix
+        .find(needle)
+        .map(|byte_index| start + suffix[..byte_index].chars().count())
+        .unwrap_or(0)
+}
+
+fn parse_numeric_prefix(text: &str, start: usize) -> Result<(f64, usize), RuntimeError> {
+    let byte_start = text
+        .char_indices()
+        .nth(start - 1)
+        .map(|(byte_index, _)| byte_index)
+        .unwrap_or(text.len());
+    let suffix = &text[byte_start..];
+    let bytes = suffix.as_bytes();
+    let mut end = 0;
+    if matches!(bytes.first(), Some(b'+' | b'-')) {
+        end += 1;
+    }
+
+    let mut digits = 0;
+    while bytes.get(end).is_some_and(|byte| byte.is_ascii_digit()) {
+        end += 1;
+        digits += 1;
+    }
+    if bytes.get(end) == Some(&b'.') {
+        end += 1;
+        while bytes.get(end).is_some_and(|byte| byte.is_ascii_digit()) {
+            end += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return Err(fail("CNB n'a trouvé aucun nombre"));
+    }
+
+    let value = suffix[..end]
+        .parse()
+        .map_err(|_| fail("nombre incorrect dans CNB"))?;
+    Ok((value, start + end))
+}
+
+fn skip_text_position(text: &str, start: usize, skipped: Option<&str>) -> usize {
+    let skipped: Option<HashSet<char>> = skipped.map(|characters| characters.chars().collect());
+    let start_index = start.saturating_sub(1);
+    let mut character_count = 0;
+    for (index, character) in text.chars().enumerate() {
+        character_count = index + 1;
+        if index >= start_index
+            && match &skipped {
+                Some(set) => !set.contains(&character),
+                None => !character.is_alphabetic(),
+            }
+        {
+            return index + 1;
+        }
+    }
+    character_count.saturating_add(1)
+}
+
+#[cfg(test)]
+mod memory_optimization_tests {
+    use super::{
+        Value, find_text_position, letter_sequence_bounds, parse_numeric_prefix,
+        skip_text_position, substring_bounds,
+    };
+
+    #[test]
+    fn position_search_keeps_unicode_and_empty_search_positions() {
+        let text = "café café";
+
+        assert_eq!(find_text_position(text, "é", 1), 4);
+        assert_eq!(find_text_position(text, "é", 6), 9);
+        assert_eq!(find_text_position(text, "", 10), 10);
+        assert_eq!(find_text_position(text, "", 11), 0);
+        assert_eq!(find_text_position(text, "z", 1), 0);
+    }
+
+    #[test]
+    fn skip_search_keeps_character_positions_and_fallback() {
+        assert_eq!(skip_text_position("aç!", 1, None), 3);
+        assert_eq!(skip_text_position("  a", 1, Some(" ")), 3);
+        assert_eq!(skip_text_position("aç!", 5, None), 4);
+    }
+
+    #[test]
+    fn numeric_conversion_scans_ascii_digits_after_unicode_prefixes() {
+        assert_eq!(parse_numeric_prefix("a1.25z", 2).unwrap(), (1.25, 6));
+        assert_eq!(parse_numeric_prefix("é-12x", 2).unwrap(), (-12.0, 5));
+        assert!(parse_numeric_prefix("abc", 5).is_err());
+    }
+
+    #[test]
+    fn substring_bounds_preserve_unicode_ranges_and_limits() {
+        let text = "aç🙂z";
+        let numeric = substring_bounds(text, 2, Value::Real(2.0)).unwrap();
+        assert_eq!(numeric.end, 3);
+        assert_eq!(&text[numeric.byte_begin..numeric.byte_end], "ç🙂");
+
+        let delimiter = substring_bounds(text, 2, Value::Text("🙂".to_owned())).unwrap();
+        assert_eq!(delimiter.end, 2);
+        assert_eq!(&text[delimiter.byte_begin..delimiter.byte_end], "ç");
+
+        let empty = substring_bounds(text, 9, Value::Real(2.0)).unwrap();
+        assert_eq!(empty.end, 4);
+        assert_eq!(&text[empty.byte_begin..empty.byte_end], "");
+        assert!(substring_bounds(text, 1, Value::Real(-1.0)).is_err());
+    }
+
+    #[test]
+    fn letter_sequence_bounds_keep_unicode_positions_and_fallback() {
+        let text = "  été!";
+        let letters = letter_sequence_bounds(text, 1);
+        assert_eq!(letters.end + 1, 6);
+        assert_eq!(&text[letters.byte_begin..letters.byte_end], "été");
+
+        let none = letter_sequence_bounds(text, 6);
+        assert_eq!(none.end + 1, 7);
+        assert_eq!(&text[none.byte_begin..none.byte_end], "");
     }
 }
 fn as_bool(value: Value) -> Result<bool, RuntimeError> {

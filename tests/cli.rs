@@ -81,6 +81,26 @@ fn cli_executes_reference_feature_and_matches_exact_stdout() {
 }
 
 #[test]
+fn cli_preserves_unicode_string_search_skip_and_numeric_conversion() {
+    let output = run_source(
+        "10 AFFICHER POS('café café', 1, 'é')\n20 AFFICHER SKP('  a', 1, ' ')\n30 AFFICHER CNB('a1.25z', 2)\n",
+        &[],
+        None,
+    );
+    assert_output(&output, b"4 \n3 \n1.25 \n");
+}
+
+#[test]
+fn cli_preserves_unicode_substring_modify_pointer_and_letter_run() {
+    let output = run_source(
+        "10 AFFICHER SCH('aç🙂z', 2, 2)\n20 AFFICHER PTR('  été!', 3)\n30 AFFICHER MCH('aç🙂z', 2, 2, 'ж')\n40 AFFICHER GRL('  été!', 1)\n",
+        &[],
+        None,
+    );
+    assert_output(&output, "ç🙂\n6 \naжz\nété\n".as_bytes());
+}
+
+#[test]
 fn cli_rejects_malformed_source_with_useful_diagnostic() {
     let output = run_source("AFFICHER 1\n", &[], None);
     assert_eq!(output.status.code(), Some(1));
