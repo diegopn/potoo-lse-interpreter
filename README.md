@@ -83,23 +83,6 @@ cargo test --locked --all-targets
 cargo build --release --locked --bin potoo-lse
 ```
 
-## License
-
-This project is licensed under [GPL-3.0-or-later](LICENSE).
-
-## Support
-
-<p align="left">
-  <a href="https://github.com/sponsors/diegopn"><img alt="Become a sponsor" src="https://img.shields.io/badge/Become_a_sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white"></a>
-</p>
-
-## Project policies
-
-- [Code of conduct](CODE_OF_CONDUCT.md)
-- [Contributing](CONTRIBUTING.md)
-- [Security policy](SECURITY.md)
-- [GPL-3.0-or-later license](LICENSE)
-
 ## Standalone command-line runner
 
 Run it from this repository or after installing the command:
@@ -175,3 +158,29 @@ Cargo installs the command in its configured binary directory, usually `~/.cargo
 ## Use as a Rust library
 
 Call `parse(source)`, then `Interpreter::new(host).run(&program)`. The `Host` trait supplies input, output, pause, date/time, random values, keyed file records, optional external-program execution, system-information functions, and optional graphics object, function, operator, motif, and command services. `Execution` returns the final variables and number of visited source lines.
+
+## License
+
+This project is licensed under [GPL-3.0-or-later](LICENSE).
+
+## Support
+
+If this interpreter is useful in your work, you can support its continued development:
+
+<p align="left">
+  <a href="https://github.com/sponsors/diegopn"><img alt="Become a sponsor" src="https://img.shields.io/badge/Become_a_sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white"></a>
+</p>
+
+## Project policies
+
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security Policy](SECURITY.md)
+
+## DOI and citation
+
+No Figshare DOI is assigned for this project. Use the repository's [main branch](https://github.com/diegopn/potoo-lse-interpreter/tree/main) as the source.
+
+Suggested reference (ABNT NBR 6023:2018):
+
+> NASCIMENTO, Diego Pereira do. *LSE Interpreter*. 2026. Programa de computador. Disponível em: https://github.com/diegopn/potoo-lse-interpreter/tree/main. Acesso em: 3 dez. 2026.
