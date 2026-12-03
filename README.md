@@ -19,6 +19,17 @@
   <img alt="CLI" src="https://img.shields.io/badge/CLI-6A4C93?style=for-the-badge">
 </p>
 
+Study documented historical LSE programs with an interpreter grounded in primary references.
+
+**Key features**
+
+- Use numeric line labels, variables, expressions, and one-based multidimensional tables.
+- Write branches, loops, labels, procedures, recursive functions, and local scope.
+- Format input/output and use the documented numeric, text, and Boolean operations.
+- Connect graphics, system functions, records, and program execution through Host services.
+- Receive source-located diagnostics for the selected historical language profile.
+
+
 This Rust package is part of the Potoo IDE ecosystem and is distributed independently from the desktop interface. Integration with the IDE has not been implemented or verified. The implementation targets selected historical references and keeps areas with incomplete semantic documentation explicit.
 
 Program lines use the documented numeric labels from 1 through 32767, and identifiers follow the documented one-letter plus four-character limit.
