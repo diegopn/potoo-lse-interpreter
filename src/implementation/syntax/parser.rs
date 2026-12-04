@@ -358,7 +358,7 @@ fn numbered_source_lines(source: &str) -> Result<Vec<RawProgramLine>, Vec<Diagno
     let mut lines = Vec::new();
     for (index, raw) in source.lines().enumerate() {
         let source_line = index + 1;
-        let mut text = raw.trim();
+        let mut text = trim_source_line(raw);
         if text.is_empty() || text.starts_with('*') {
             continue;
         }
@@ -401,6 +401,39 @@ fn numbered_source_lines(source: &str) -> Result<Vec<RawProgramLine>, Vec<Diagno
         });
     }
     Ok(lines)
+}
+
+fn trim_source_line(source: &str) -> &str {
+    let bytes = source.as_bytes();
+    let has_ascii_whitespace_at_edge = bytes
+        .first()
+        .is_some_and(|byte| byte.is_ascii_whitespace())
+        || bytes
+            .last()
+            .is_some_and(|byte| byte.is_ascii_whitespace());
+
+    if has_ascii_whitespace_at_edge {
+        source.trim_ascii().trim()
+    } else {
+        source.trim()
+    }
+}
+
+#[cfg(test)]
+mod whitespace_tests {
+    use super::trim_source_line;
+
+    #[test]
+    fn line_trimming_matches_unicode_whitespace_semantics() {
+        for source in [
+            " 10 AFFICHER 1 \r\n",
+            "\u{2003}10 AFFICHER 1\u{00a0}",
+            " \u{2003}10 AFFICHER 1\u{00a0}\t",
+            "\u{2003} \t",
+        ] {
+            assert_eq!(trim_source_line(source), source.trim());
+        }
+    }
 }
 
 fn is_procedure_header(source: &str) -> bool {
