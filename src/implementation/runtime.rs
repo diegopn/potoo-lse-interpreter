@@ -1757,11 +1757,10 @@ fn substring_bounds(
             (end, byte_end)
         }
         Value::Text(delimiters) => {
-            let set: HashSet<char> = delimiters.chars().collect();
             let mut end = begin;
             let mut byte_end = byte_begin;
             for (relative_byte, character) in suffix.char_indices() {
-                if set.contains(&character) {
+                if delimiters.contains(character) {
                     break;
                 }
                 end = end.saturating_add(1);
@@ -1908,14 +1907,13 @@ fn parse_numeric_prefix(text: &str, start: usize) -> Result<(f64, usize), Runtim
 }
 
 fn skip_text_position(text: &str, start: usize, skipped: Option<&str>) -> usize {
-    let skipped: Option<HashSet<char>> = skipped.map(|characters| characters.chars().collect());
     let start_index = start.saturating_sub(1);
     let mut character_count = 0;
     for (index, character) in text.chars().enumerate() {
         character_count = index + 1;
         if index >= start_index
-            && match &skipped {
-                Some(set) => !set.contains(&character),
+            && match skipped {
+                Some(characters) => !characters.contains(character),
                 None => !character.is_alphabetic(),
             }
         {
@@ -1947,6 +1945,7 @@ mod memory_optimization_tests {
     fn skip_search_keeps_character_positions_and_fallback() {
         assert_eq!(skip_text_position("aç!", 1, None), 3);
         assert_eq!(skip_text_position("  a", 1, Some(" ")), 3);
+        assert_eq!(skip_text_position("é🙂!", 1, Some("é🙂")), 3);
         assert_eq!(skip_text_position("aç!", 5, None), 4);
     }
 
