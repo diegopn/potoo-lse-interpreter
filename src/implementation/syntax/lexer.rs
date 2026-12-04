@@ -1,24 +1,37 @@
 fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
-    let chars: Vec<char> = source.chars().collect();
     let mut at = 0;
+    let mut column = 1;
     let mut tokens = Vec::new();
-    while at < chars.len() {
-        let c = chars[at];
-        let column = at + 1;
+    while at < source.len() {
+        let c = source[at..]
+            .chars()
+            .next()
+            .expect("byte offset must point to a character boundary");
+        let token_column = column;
         if c.is_whitespace() {
-            at += 1;
+            at += c.len_utf8();
+            column += 1;
             continue;
         }
-        if c == '.' && at + 5 < chars.len() && chars[at + 5] == '.' {
-            let word: String = chars[at + 1..at + 5].iter().collect();
-            if word.eq_ignore_ascii_case("VRAI") || word.eq_ignore_ascii_case("FAUX") {
-                tokens.push(Token {
-                    kind: Tk::Boolean(word.eq_ignore_ascii_case("VRAI")),
-                    column,
-                });
-                at += 6;
-                continue;
-            }
+        if c == '.'
+            && source
+                .as_bytes()
+                .get(at..at + 6)
+                .is_some_and(|literal| {
+                    literal[0] == b'.'
+                        && literal[5] == b'.'
+                        && (literal[1..5].eq_ignore_ascii_case(b"VRAI")
+                            || literal[1..5].eq_ignore_ascii_case(b"FAUX"))
+                })
+        {
+            let literal = &source.as_bytes()[at + 1..at + 5];
+            tokens.push(Token {
+                kind: Tk::Boolean(literal.eq_ignore_ascii_case(b"VRAI")),
+                column: token_column,
+            });
+            at += 6;
+            column += 6;
+            continue;
         }
         let one = match c {
             '(' => Some(Tk::LParen),
@@ -42,88 +55,143 @@ fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
             _ => None,
         };
         if let Some(mut kind) = one {
-            at += 1;
-            if (c == '<' || c == '>') && chars.get(at) == Some(&'=') {
+            at += c.len_utf8();
+            column += 1;
+            if (c == '<' || c == '>') && source.as_bytes().get(at) == Some(&b'=') {
                 at += 1;
+                column += 1;
                 kind = if c == '<' { Tk::Le } else { Tk::Ge };
             }
-            tokens.push(Token { kind, column });
+            tokens.push(Token {
+                kind,
+                column: token_column,
+            });
             continue;
         }
         if c == '\'' {
             at += 1;
+            column += 1;
             let mut text = String::new();
-            while at < chars.len() {
-                if chars[at] == '\'' {
-                    if chars.get(at + 1) == Some(&'\'') {
+            let mut closed = false;
+            while at < source.len() {
+                let current = source[at..]
+                    .chars()
+                    .next()
+                    .expect("byte offset must point to a character boundary");
+                if current == '\'' {
+                    let next_at = at + current.len_utf8();
+                    if source.get(next_at..).and_then(|tail| tail.chars().next()) == Some('\'') {
                         text.push('\'');
-                        at += 2;
+                        at = next_at + 1;
+                        column += 2;
                         continue;
                     }
-                    at += 1;
+                    at = next_at;
+                    column += 1;
+                    closed = true;
                     break;
                 }
-                text.push(chars[at]);
-                at += 1;
+                text.push(current);
+                at += current.len_utf8();
+                column += 1;
             }
-            if at > chars.len() || chars.get(at.saturating_sub(1)) != Some(&'\'') {
+            if !closed && source[..at].chars().next_back() != Some('\'') {
                 return Err(Diagnostic {
-                    span: Span { line, column },
+                    span: Span {
+                        line,
+                        column: token_column,
+                    },
                     message: "chaîne non terminée".into(),
                 });
             }
             tokens.push(Token {
                 kind: Tk::Text(text),
-                column,
+                column: token_column,
             });
             continue;
         }
-        if c.is_ascii_digit() || c == '.' && chars.get(at + 1).is_some_and(|x| x.is_ascii_digit()) {
+        if c.is_ascii_digit() {
             let start = at;
-            at += 1;
-            while at < chars.len() && (chars[at].is_ascii_digit() || chars[at] == '.') {
-                at += 1;
+            while at < source.len() {
+                let byte = source.as_bytes()[at];
+                if byte.is_ascii_digit() || byte == b'.' {
+                    at += 1;
+                    column += 1;
+                } else {
+                    break;
+                }
             }
-            let value: String = chars[start..at].iter().collect();
-            let n = value.parse().map_err(|_| Diagnostic {
-                span: Span { line, column },
+            let raw = &source[start..at];
+            let number = raw.parse().map_err(|_| Diagnostic {
+                span: Span {
+                    line,
+                    column: token_column,
+                },
                 message: "constante numérique incorrecte".into(),
             })?;
             tokens.push(Token {
-                kind: Tk::Real(n),
-                column,
+                kind: Tk::Real(number),
+                column: token_column,
             });
             continue;
         }
         if c.is_ascii_alphabetic() {
             let start = at;
-            at += 1;
-            while at < chars.len() && chars[at].is_ascii_alphanumeric() {
-                at += 1;
+            while at < source.len() {
+                let byte = source.as_bytes()[at];
+                if byte.is_ascii_alphanumeric() {
+                    at += 1;
+                    column += 1;
+                } else {
+                    break;
+                }
             }
-            let name: String = chars[start..at].iter().collect();
-            if !valid_identifier(&name) {
+            let name = &source[start..at];
+            if !valid_identifier(name) {
                 return Err(Diagnostic {
-                    span: Span { line, column },
+                    span: Span {
+                        line,
+                        column: token_column,
+                    },
                     message: "un identificateur LSE doit contenir une lettre suivie d'au plus quatre lettres ou chiffres".into(),
                 });
             }
             tokens.push(Token {
-                kind: Tk::Name(name),
-                column,
+                kind: Tk::Name(name.to_owned()),
+                column: token_column,
             });
             continue;
         }
         return Err(Diagnostic {
-            span: Span { line, column },
+            span: Span {
+                line,
+                column: token_column,
+            },
             message: format!("caractère non documenté `{c}`"),
         });
     }
     tokens.push(Token {
         kind: Tk::Eof,
-        column: source.chars().count() + 1,
+        column,
     });
     Ok(tokens)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Tk, lex};
+
+    #[test]
+    fn lexer_preserves_unicode_columns_and_escaped_quotes() {
+        let tokens = lex("'أ🙂''x' >= 2", 3).expect("expression should tokenize");
+
+        assert_eq!(tokens[0].column, 1);
+        assert_eq!(tokens[0].kind, Tk::Text("أ🙂'x".to_owned()));
+        assert_eq!(tokens[1].column, 9);
+        assert_eq!(tokens[1].kind, Tk::Ge);
+        assert_eq!(tokens[2].column, 12);
+        assert_eq!(tokens[2].kind, Tk::Real(2.0));
+    }
 }
 
 struct ExprParser {
