@@ -45,6 +45,30 @@ impl<H: Host> Interpreter<H> {
     }
     pub(super) fn execute(&mut self, stmt: &Stmt, line: i64) -> Result<Flow, RuntimeError> {
         match stmt {
+            Stmt::Declaration(..) | Stmt::GraphicDeclaration(..) | Stmt::ArrayDeclaration(..) => {
+                self.execute_declaration(stmt, line)
+            }
+            Stmt::Motif(..) | Stmt::GraphicCommand(..) => self.execute_graphic(stmt, line),
+            Stmt::Assign(..) | Stmt::ArrayAssign(..) | Stmt::Free(..) => {
+                self.execute_assignment(stmt, line)
+            }
+            Stmt::Jump(..)
+            | Stmt::For { .. }
+            | Stmt::If(..)
+            | Stmt::Block(..)
+            | Stmt::ProcedureCall(..)
+            | Stmt::Return(..)
+            | Stmt::Terminate => self.execute_control(stmt, line),
+            Stmt::StoreRecord { .. }
+            | Stmt::LoadRecord { .. }
+            | Stmt::ExecuteProgram { .. }
+            | Stmt::DeleteRecords { .. } => self.execute_external(stmt, line),
+            Stmt::Read { .. } | Stmt::Display { .. } | Stmt::Pause => self.execute_io(stmt, line),
+        }
+    }
+
+    fn execute_declaration(&mut self, stmt: &Stmt, _line: i64) -> Result<Flow, RuntimeError> {
+        match stmt {
             Stmt::Declaration(kind, names) => {
                 for name in names {
                     let key = name.to_ascii_lowercase();
@@ -103,6 +127,55 @@ impl<H: Host> Interpreter<H> {
                 }
                 Ok(Flow::Next)
             }
+            Stmt::ArrayDeclaration(declarations) => {
+                for declaration in declarations {
+                    let mut dimensions = Vec::with_capacity(declaration.dimensions.len());
+                    for expression in &declaration.dimensions {
+                        let dimension = as_integer(self.eval(expression)?)?;
+                        if dimension <= 0 {
+                            return Err(fail(
+                                "les dimensions du tableau doivent être des entiers positifs",
+                            ));
+                        }
+                        dimensions.push(
+                            usize::try_from(dimension)
+                                .map_err(|_| fail("dimension de tableau trop grande"))?,
+                        );
+                    }
+                    let element_count =
+                        dimensions.iter().try_fold(1_usize, |product, dimension| {
+                            product.checked_mul(*dimension)
+                        });
+                    let element_count = element_count
+                        .filter(|count| *count <= MAX_ARRAY_ELEMENTS)
+                        .ok_or_else(|| {
+                            fail(format!(
+                                "l'allocation du tableau dépasse la limite de {MAX_ARRAY_ELEMENTS} éléments"
+                            ))
+                        })?;
+                    let default = default_value(declaration.kind);
+                    let mut elements = Vec::new();
+                    elements
+                        .try_reserve_exact(element_count)
+                        .map_err(|_| fail("mémoire insuffisante pour allouer le tableau"))?;
+                    elements.resize_with(element_count, || default.clone());
+                    self.set_variable(
+                        &declaration.name,
+                        Value::Array(Rc::new(RefCell::new(ArrayValue {
+                            dimensions,
+                            kind: declaration.kind,
+                            elements,
+                        }))),
+                    )?;
+                }
+                Ok(Flow::Next)
+            }
+            _ => unreachable!("execute_declaration received an unrelated statement"),
+        }
+    }
+
+    fn execute_graphic(&mut self, stmt: &Stmt, _line: i64) -> Result<Flow, RuntimeError> {
+        match stmt {
             Stmt::Motif(code, expression) => {
                 let code = as_text(self.eval(code)?)?;
                 let Value::Graphic(Some(form)) = self.eval(expression)? else {
@@ -148,49 +221,12 @@ impl<H: Host> Interpreter<H> {
                 self.host.graphics_command(name, &arguments).map_err(fail)?;
                 Ok(Flow::Next)
             }
-            Stmt::ArrayDeclaration(declarations) => {
-                for declaration in declarations {
-                    let mut dimensions = Vec::with_capacity(declaration.dimensions.len());
-                    for expression in &declaration.dimensions {
-                        let dimension = as_integer(self.eval(expression)?)?;
-                        if dimension <= 0 {
-                            return Err(fail(
-                                "les dimensions du tableau doivent être des entiers positifs",
-                            ));
-                        }
-                        dimensions.push(
-                            usize::try_from(dimension)
-                                .map_err(|_| fail("dimension de tableau trop grande"))?,
-                        );
-                    }
-                    let element_count =
-                        dimensions.iter().try_fold(1_usize, |product, dimension| {
-                            product.checked_mul(*dimension)
-                        });
-                    let element_count = element_count
-                        .filter(|count| *count <= MAX_ARRAY_ELEMENTS)
-                        .ok_or_else(|| {
-                            fail(format!(
-                                "l'allocation du tableau dépasse la limite de {MAX_ARRAY_ELEMENTS} éléments"
-                            ))
-                        })?;
-                    let default = default_value(declaration.kind);
-                    let mut elements = Vec::new();
-                    elements
-                        .try_reserve_exact(element_count)
-                        .map_err(|_| fail("mémoire insuffisante pour allouer le tableau"))?;
-                    elements.resize_with(element_count, || default.clone());
-                    self.set_variable(
-                        &declaration.name,
-                        Value::Array(Rc::new(RefCell::new(ArrayValue {
-                            dimensions,
-                            kind: declaration.kind,
-                            elements,
-                        }))),
-                    )?;
-                }
-                Ok(Flow::Next)
-            }
+            _ => unreachable!("execute_graphic received an unrelated statement"),
+        }
+    }
+
+    fn execute_assignment(&mut self, stmt: &Stmt, _line: i64) -> Result<Flow, RuntimeError> {
+        match stmt {
             Stmt::Assign(name, expr) => {
                 let value = self.eval(expr)?;
                 if (matches!(value, Value::Text(_))
@@ -229,6 +265,19 @@ impl<H: Host> Interpreter<H> {
                 array.elements[offset] = value;
                 Ok(Flow::Next)
             }
+            Stmt::Free(names) => {
+                for name in names {
+                    let key = name.to_ascii_lowercase();
+                    self.remove_variable(&key);
+                }
+                Ok(Flow::Next)
+            }
+            _ => unreachable!("execute_assignment received an unrelated statement"),
+        }
+    }
+
+    fn execute_control(&mut self, stmt: &Stmt, line: i64) -> Result<Flow, RuntimeError> {
+        match stmt {
             Stmt::Jump(label) => Ok(Flow::Jump(*label)),
             Stmt::For {
                 end_label,
@@ -323,39 +372,12 @@ impl<H: Host> Interpreter<H> {
                 Ok(Flow::Return(value))
             }
             Stmt::Terminate => Ok(Flow::Terminate),
-            Stmt::Read { names, prompt } => {
-                if !prompt.is_empty() {
-                    self.display(prompt, &[], false)?;
-                }
-                for name in names {
-                    let key = name.to_ascii_lowercase();
-                    if let Some(Value::Array(array)) = self.get_variable(&key) {
-                        let (kind, element_count) = {
-                            let array = array.borrow();
-                            (array.kind, array.elements.len())
-                        };
-                        for index in 0..element_count {
-                            let raw = self.host.input().map_err(fail)?;
-                            let value = parse_input_value(kind, raw)?;
-                            array.borrow_mut().elements[index] = value;
-                        }
-                        continue;
-                    }
-                    if self.array_is_declared(&key) {
-                        return Err(fail(format!("le tableau `{name}` n'a pas été alloué")));
-                    }
-                    let kind = self.variable_kind(&key);
-                    if kind != VariableKind::Real && !self.variable_is_declared_as(&key, kind) {
-                        return Err(fail(format!(
-                            "la variable `{name}` doit être déclarée avant son utilisation"
-                        )));
-                    }
-                    let raw = self.host.input().map_err(fail)?;
-                    let value = parse_input_value(kind, raw)?;
-                    self.set_variable(&key, value)?;
-                }
-                Ok(Flow::Next)
-            }
+            _ => unreachable!("execute_control received an unrelated statement"),
+        }
+    }
+
+    fn execute_external(&mut self, stmt: &Stmt, _line: i64) -> Result<Flow, RuntimeError> {
+        match stmt {
             Stmt::StoreRecord {
                 name,
                 key,
@@ -418,6 +440,45 @@ impl<H: Host> Interpreter<H> {
                 self.host.delete_records(&file, key).map_err(fail)?;
                 Ok(Flow::Next)
             }
+            _ => unreachable!("execute_external received an unrelated statement"),
+        }
+    }
+
+    fn execute_io(&mut self, stmt: &Stmt, line: i64) -> Result<Flow, RuntimeError> {
+        match stmt {
+            Stmt::Read { names, prompt } => {
+                if !prompt.is_empty() {
+                    self.display(prompt, &[], false)?;
+                }
+                for name in names {
+                    let key = name.to_ascii_lowercase();
+                    if let Some(Value::Array(array)) = self.get_variable(&key) {
+                        let (kind, element_count) = {
+                            let array = array.borrow();
+                            (array.kind, array.elements.len())
+                        };
+                        for index in 0..element_count {
+                            let raw = self.host.input().map_err(fail)?;
+                            let value = parse_input_value(kind, raw)?;
+                            array.borrow_mut().elements[index] = value;
+                        }
+                        continue;
+                    }
+                    if self.array_is_declared(&key) {
+                        return Err(fail(format!("le tableau `{name}` n'a pas été alloué")));
+                    }
+                    let kind = self.variable_kind(&key);
+                    if kind != VariableKind::Real && !self.variable_is_declared_as(&key, kind) {
+                        return Err(fail(format!(
+                            "la variable `{name}` doit être déclarée avant son utilisation"
+                        )));
+                    }
+                    let raw = self.host.input().map_err(fail)?;
+                    let value = parse_input_value(kind, raw)?;
+                    self.set_variable(&key, value)?;
+                }
+                Ok(Flow::Next)
+            }
             Stmt::Display {
                 formats,
                 expressions,
@@ -426,17 +487,11 @@ impl<H: Host> Interpreter<H> {
                 self.display(formats, expressions, *implicit_newline)?;
                 Ok(Flow::Next)
             }
-            Stmt::Free(names) => {
-                for name in names {
-                    let key = name.to_ascii_lowercase();
-                    self.remove_variable(&key);
-                }
-                Ok(Flow::Next)
-            }
             Stmt::Pause => {
                 self.host.pause(line).map_err(fail)?;
                 Ok(Flow::Next)
             }
+            _ => unreachable!("execute_io received an unrelated statement"),
         }
     }
 }
