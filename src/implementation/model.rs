@@ -1,5 +1,7 @@
-const MAX_ARRAY_ELEMENTS: usize = 1_000_000;
-const MAX_FORMAT_REPETITIONS: usize = 1_000_000;
+use super::*;
+
+pub(super) const MAX_ARRAY_ELEMENTS: usize = 1_000_000;
+pub(super) const MAX_FORMAT_REPETITIONS: usize = 1_000_000;
 
 pub type ArrayReference = Rc<RefCell<ArrayValue>>;
 
@@ -48,9 +50,9 @@ pub enum SystemArgument {
 
 #[derive(Clone, Debug)]
 pub struct ArrayValue {
-    dimensions: Vec<usize>,
-    kind: VariableKind,
-    elements: Vec<Value>,
+    pub(super) dimensions: Vec<usize>,
+    pub(super) kind: VariableKind,
+    pub(super) elements: Vec<Value>,
 }
 
 impl ArrayValue {
@@ -71,7 +73,7 @@ impl ArrayValue {
         }
     }
 
-    fn offset(&self, indices: &[usize]) -> Result<usize, RuntimeError> {
+    pub(super) fn offset(&self, indices: &[usize]) -> Result<usize, RuntimeError> {
         if indices.len() != self.dimensions.len() {
             return Err(fail(format!(
                 "the table has {} dimensions but {} indices were supplied",
@@ -190,7 +192,7 @@ impl fmt::Display for Value {
 }
 
 #[derive(Clone, Debug)]
-enum Expr {
+pub(super) enum Expr {
     Real(f64),
     Text(String),
     Boolean(bool),
@@ -204,12 +206,12 @@ enum Expr {
     Call(String, Vec<Expr>),
 }
 #[derive(Clone, Copy, Debug)]
-enum Unary {
+pub(super) enum Unary {
     Negate,
     Not,
 }
 #[derive(Clone, Copy, Debug)]
-enum Op {
+pub(super) enum Op {
     Add,
     Sub,
     Mul,
@@ -228,7 +230,7 @@ enum Op {
     Superpose,
 }
 #[derive(Clone, Debug, PartialEq)]
-enum Tk {
+pub(super) enum Tk {
     Name(String),
     Real(f64),
     Text(String),
@@ -256,7 +258,158 @@ enum Tk {
     Eof,
 }
 #[derive(Clone, Debug)]
-struct Token {
-    kind: Tk,
-    column: usize,
+pub(super) struct Token {
+    pub(super) kind: Tk,
+    pub(super) column: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct Program {
+    pub(super) lines: Vec<ProgramLine>,
+    pub(super) string_variables: HashSet<String>,
+    pub(super) boolean_variables: HashSet<String>,
+    pub(super) graphic_variables: HashMap<String, GraphicType>,
+    pub(super) array_variables: HashMap<String, VariableKind>,
+    pub(super) procedures: HashMap<String, Arc<Procedure>>,
+    pub(super) labels: HashMap<i64, usize>,
+}
+#[derive(Clone, Debug)]
+pub(super) struct ProgramLine {
+    pub(super) label: i64,
+    pub(super) source_line: usize,
+    pub(super) statements: Vec<Stmt>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct DisplayFormat {
+    pub(super) repeat: FormatRepeat,
+    pub(super) operation: FormatOperation,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum FormatRepeat {
+    Once,
+    Fixed(usize),
+    Argument,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum FormatOperation {
+    Newline,
+    CarriageReturn,
+    LineFeed,
+    Spaces,
+    Literal(String),
+    Value(ValueFormat),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ValueFormat {
+    Universal,
+    Fixed {
+        digits_before: usize,
+        digits_after: usize,
+    },
+    Scientific {
+        digits_before: usize,
+        digits_after: usize,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum Stmt {
+    Declaration(VariableKind, Vec<String>),
+    GraphicDeclaration(GraphicType, Vec<String>),
+    Motif(Expr, Expr),
+    GraphicCommand(String, Vec<Expr>),
+    ArrayDeclaration(Vec<ArrayDeclaration>),
+    Assign(String, Expr),
+    ArrayAssign(String, Vec<Expr>, Expr),
+    ProcedureCall(String, Vec<Expr>),
+    Return(Option<Expr>),
+    Terminate,
+    Jump(i64),
+    For {
+        end_label: i64,
+        variable: String,
+        start: Expr,
+        step: Expr,
+        limit: Option<Expr>,
+        condition: Option<Expr>,
+    },
+    If(Expr, Vec<Stmt>, Vec<Stmt>),
+    Block(Vec<Stmt>),
+    Read {
+        names: Vec<String>,
+        prompt: Vec<DisplayFormat>,
+    },
+    StoreRecord {
+        name: String,
+        key: Expr,
+        file: Expr,
+        status: Option<String>,
+    },
+    LoadRecord {
+        name: String,
+        key: Expr,
+        file: Expr,
+        status: Option<String>,
+    },
+    ExecuteProgram {
+        program: Expr,
+        argument: Expr,
+        status: Option<String>,
+    },
+    DeleteRecords {
+        file: Expr,
+        key: Option<Expr>,
+    },
+    Display {
+        formats: Vec<DisplayFormat>,
+        expressions: Vec<Expr>,
+        implicit_newline: bool,
+    },
+    Free(Vec<String>),
+    Pause,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum VariableKind {
+    Real,
+    Text,
+    Boolean,
+    Graphic,
+}
+
+impl VariableKind {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Real => "numeric",
+            Self::Text => "string",
+            Self::Boolean => "Boolean",
+            Self::Graphic => "FORME",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ArrayDeclaration {
+    pub(super) name: String,
+    pub(super) kind: VariableKind,
+    pub(super) dimensions: Vec<Expr>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Procedure {
+    pub(super) name: String,
+    pub(super) parameters: Vec<String>,
+    pub(super) by_value: HashSet<String>,
+    pub(super) procedure_parameters: HashSet<String>,
+    pub(super) locals: HashSet<String>,
+    pub(super) string_variables: HashSet<String>,
+    pub(super) boolean_variables: HashSet<String>,
+    pub(super) graphic_variables: HashMap<String, GraphicType>,
+    pub(super) array_variables: HashMap<String, VariableKind>,
+    pub(super) lines: Vec<ProgramLine>,
+    pub(super) labels: HashMap<i64, usize>,
 }
