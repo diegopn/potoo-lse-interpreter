@@ -101,6 +101,29 @@ fn cli_preserves_unicode_substring_modify_pointer_and_letter_run() {
 }
 
 #[test]
+fn cli_flushes_large_buffered_output_before_exit() {
+    let output = run_source(
+        "10 I <- 0\n20 FAIRE 30 POUR I <- 1 JUSQUA 9999\n30 AFFICHER 'x'\n",
+        &[],
+        None,
+    );
+    assert!(
+        output.status.success(),
+        "CLI failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout.len(), 20_000);
+    assert!(output.stdout.chunks_exact(2).all(|line| line == b"x\n"));
+}
+
+#[test]
+fn cli_flushes_output_before_reporting_runtime_errors() {
+    let output = run_source("10 AFFICHER 'avant'\n20 X <- 1 / 0\n", &[], None);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"avant\n");
+}
+
+#[test]
 fn cli_rejects_malformed_source_with_useful_diagnostic() {
     let output = run_source("AFFICHER 1\n", &[], None);
     assert_eq!(output.status.code(), Some(1));

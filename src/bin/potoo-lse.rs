@@ -1,4 +1,4 @@
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -6,11 +6,18 @@ use potoo_lse_interpreter::{
     Host, Interpreter, StoredElementKind, StoredScalar, StoredValue, parse,
 };
 
-struct CliHost {
+struct CliHost<'a> {
     state: u64,
+    stdout: BufWriter<io::StdoutLock<'a>>,
 }
-impl Host for CliHost {
+impl CliHost<'_> {
+    fn flush_output(&mut self) -> Result<(), String> {
+        self.stdout.flush().map_err(|error| error.to_string())
+    }
+}
+impl Host for CliHost<'_> {
     fn input(&mut self) -> Result<String, String> {
+        self.flush_output()?;
         let mut line = String::new();
         io::stdin()
             .read_line(&mut line)
@@ -18,16 +25,24 @@ impl Host for CliHost {
         Ok(line.trim_end_matches(['\r', '\n']).to_owned())
     }
     fn output(&mut self, text: &str) -> Result<(), String> {
-        print!("{text}");
-        io::stdout().flush().map_err(|e| e.to_string())
+        self.stdout
+            .write_all(text.as_bytes())
+            .map_err(|error| error.to_string())
     }
     fn newline(&mut self, count: usize) -> Result<(), String> {
-        for _ in 0..count {
-            println!();
+        const NEWLINES: [u8; 1024] = [b'\n'; 1024];
+        let mut remaining = count;
+        while remaining > 0 {
+            let chunk = remaining.min(NEWLINES.len());
+            self.stdout
+                .write_all(&NEWLINES[..chunk])
+                .map_err(|error| error.to_string())?;
+            remaining -= chunk;
         }
         Ok(())
     }
     fn pause(&mut self, line: i64) -> Result<(), String> {
+        self.flush_output()?;
         eprintln!("PAUSE at LSE line {line}; press Enter to continue");
         let mut input = String::new();
         io::stdin()
@@ -322,8 +337,17 @@ fn run() -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .as_nanos() as u64
         | 1;
-    Interpreter::new(CliHost { state: seed })
-        .run(&program)
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    let stdout = io::stdout();
+    let host = CliHost {
+        state: seed,
+        stdout: BufWriter::new(stdout.lock()),
+    };
+    let mut interpreter = Interpreter::new(host);
+    let execution = interpreter.run(&program);
+    let flush = interpreter.host_mut().flush_output();
+
+    match execution {
+        Err(error) => Err(error.to_string()),
+        Ok(_) => flush,
+    }
 }
