@@ -8,23 +8,55 @@ impl<H: Host> Interpreter<H> {
     ) -> Result<Flow, RuntimeError> {
         let mut pc = 0;
         while pc < lines.len() {
+            let line = &lines[pc];
+            if self.host.should_stop() {
+                self.stopped = true;
+                let location = self.location(line);
+                self.last_error_location.get_or_insert(location);
+                return Err(fail("exécution interrompue"));
+            }
             self.steps_executed += 1;
             if self.steps_executed > self.step_limit {
+                let location = self.location(line);
+                self.last_error_location.get_or_insert(location);
                 return Err(fail("limite d'exécution dépassée"));
             }
-            let line = &lines[pc];
+            if self.host.debug_enabled() {
+                let location = self.location(line);
+                let snapshot = self.debug_snapshot();
+                if self.host.debug_event(&location, &snapshot) == DebugAction::Stop {
+                    self.stopped = true;
+                    self.last_error_location.get_or_insert(location);
+                    return Err(fail("exécution interrompue"));
+                }
+            }
             let mut jumped = false;
             for stmt in &line.statements {
-                match self.execute(stmt, line.label)? {
+                let flow = self.execute(stmt, line.label).map_err(|error| {
+                    let location = self.location(line);
+                    self.last_error_location.get_or_insert(location);
+                    error
+                })?;
+                match flow {
                     Flow::Next => {}
                     Flow::Jump(label) => {
-                        pc = *labels
-                            .get(&label)
-                            .ok_or_else(|| fail(&format!("étiquette {label} inconnue")))?;
+                        let Some(target) = labels.get(&label) else {
+                            let location = self.location(line);
+                            self.last_error_location.get_or_insert(location);
+                            return Err(fail(format!("étiquette {label} inconnue")));
+                        };
+                        pc = *target;
                         jumped = true;
                         break;
                     }
-                    return_flow @ (Flow::Return(_) | Flow::Terminate) => return Ok(return_flow),
+                    return_flow @ Flow::Return(_) => {
+                        if self.frames.is_empty() {
+                            let location = self.location(line);
+                            self.last_error_location.get_or_insert(location);
+                        }
+                        return Ok(return_flow);
+                    }
+                    Flow::Terminate => return Ok(Flow::Terminate),
                 }
             }
             if !jumped {
@@ -33,9 +65,12 @@ impl<H: Host> Interpreter<H> {
                         .then_some(header.1)
                 });
                 if let Some(header) = loop_header {
-                    pc = *labels
-                        .get(&header)
-                        .ok_or_else(|| fail(&format!("étiquette de boucle {header} inconnue")))?;
+                    let Some(target) = labels.get(&header) else {
+                        let location = self.location(line);
+                        self.last_error_location.get_or_insert(location);
+                        return Err(fail(format!("étiquette de boucle {header} inconnue")));
+                    };
+                    pc = *target;
                 } else {
                     pc += 1;
                 }

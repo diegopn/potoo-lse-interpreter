@@ -297,6 +297,7 @@ fn parse_procedures(
             header.name.clone(),
             Procedure {
                 name: header.name,
+                external_source: None,
                 parameters: header.parameters,
                 by_value: header.by_value,
                 procedure_parameters: header.procedure_parameters,

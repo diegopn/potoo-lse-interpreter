@@ -402,6 +402,7 @@ pub(super) struct ArrayDeclaration {
 #[derive(Clone, Debug)]
 pub(super) struct Procedure {
     pub(super) name: String,
+    pub(super) external_source: Option<String>,
     pub(super) parameters: Vec<String>,
     pub(super) by_value: HashSet<String>,
     pub(super) procedure_parameters: HashSet<String>,

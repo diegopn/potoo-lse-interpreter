@@ -1,6 +1,17 @@
 use super::*;
 
 pub trait Host {
+    /// Poll at each numbered instruction, including jumps and procedure calls.
+    fn should_stop(&mut self) -> bool {
+        false
+    }
+    /// Enable read-only instruction callbacks. Disabled by default.
+    fn debug_enabled(&self) -> bool {
+        false
+    }
+    fn debug_event(&mut self, _location: &DebugLocation, _snapshot: &DebugSnapshot) -> DebugAction {
+        DebugAction::Continue
+    }
     fn input(&mut self) -> Result<String, String>;
     fn output(&mut self, text: &str) -> Result<(), String>;
     fn newline(&mut self, count: usize) -> Result<(), String>;
@@ -121,6 +132,8 @@ pub struct Interpreter<H: Host> {
     loop_states: HashMap<(usize, i64), ForLoopState>,
     steps_executed: usize,
     step_limit: usize,
+    last_error_location: Option<DebugLocation>,
+    stopped: bool,
 }
 impl<H: Host> Interpreter<H> {
     pub fn new(host: H) -> Self {
@@ -138,11 +151,21 @@ impl<H: Host> Interpreter<H> {
             loop_states: HashMap::new(),
             steps_executed: 0,
             step_limit: 5_000_000,
+            last_error_location: None,
+            stopped: false,
         }
     }
     pub fn with_step_limit(mut self, limit: usize) -> Self {
         self.step_limit = limit.max(1);
         self
+    }
+    /// Location of the innermost instruction that failed in the last run.
+    pub fn last_error_location(&self) -> Option<&DebugLocation> {
+        self.last_error_location.as_ref()
+    }
+    /// Whether the last run ended through cooperative cancellation.
+    pub fn was_stopped(&self) -> bool {
+        self.stopped
     }
     pub fn host(&self) -> &H {
         &self.host
@@ -162,6 +185,8 @@ impl<H: Host> Interpreter<H> {
         self.frames.clear();
         self.loop_states.clear();
         self.steps_executed = 0;
+        self.last_error_location = None;
+        self.stopped = false;
         match self.execute_lines(&program.lines, &program.labels)? {
             Flow::Next | Flow::Terminate => {}
             Flow::Return(_) => return Err(fail("RETOUR ou RESULTAT hors d'une procédure")),
@@ -175,6 +200,8 @@ impl<H: Host> Interpreter<H> {
 }
 
 mod builtins;
+mod debug;
+pub use debug::{DebugAction, DebugLocation, DebugSnapshot, DebugSource, DebugValue};
 mod calls;
 mod evaluation;
 mod execution;

@@ -35,6 +35,7 @@ The paths below are the current Rust source inventory. Responsibility is grouped
 - `src/implementation/model.rs`
 - `src/implementation/runtime/builtins.rs`
 - `src/implementation/runtime/calls.rs`
+- `src/implementation/runtime/debug.rs`
 - `src/implementation/runtime/evaluation.rs`
 - `src/implementation/runtime/execution.rs`
 - `src/implementation/runtime/graphics.rs`
@@ -59,10 +60,19 @@ The paths below are the current Rust source inventory. Responsibility is grouped
 
 The library surface and its host traits are defined in `src/lib.rs` and the modules it re-exports. Prefer the existing parse/check/execute entry points and host abstractions when embedding the interpreter. Host implementations may provide input, output, files, graphics, time, randomness, modules or other services only where the current API exposes them. Avoid global process state and keep host effects observable and testable.
 
+## Debugging and cancellation
+
+The runtime polls the host before each numbered line, including procedure
+bodies and control transfers. Debug events are opt-in and carry original
+source locations and bounded read-only snapshots. Table queries operate on
+live references during the callback with one-based indices. The host controls
+pausing and stepping by deciding when to return from the callback. Blocking
+host services remain responsible for their own cancellation.
+
 ## Diagnostics and failure behavior
 
 - Syntax and analysis errors should identify the relevant source span or location where the current model supports it.
-- Runtime errors should preserve the interpreter's established diagnostic type and exit behavior.
+- Runtime errors preserve the established diagnostic type and exit behavior. The interpreter exposes the innermost available location separately through `last_error_location`.
 - Do not silently convert a language error into successful output; keep CLI formatting separate from diagnostic construction.
 - When changing evaluation order, scope rules, built-ins or host calls, add a focused regression test for the observable behavior.
 
@@ -71,6 +81,7 @@ The library surface and its host traits are defined in `src/lib.rs` and the modu
 The integration-test files currently present are:
 
 - `tests/cli.rs`
+- `tests/debug.rs`
 - `tests/language.rs`
 
 Use unit tests for local helpers and integration tests for language-visible behavior. CLI tests should cover argument handling, input/output and exit codes. Conformance tests should capture documented language semantics; performance tests should measure behavior without fragile wall-clock assertions. Before merging a structural change, run `cargo fmt --all -- --check` and `cargo test --locked --offline` from this crate root.

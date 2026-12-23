@@ -26,11 +26,11 @@ impl<H: Host> Interpreter<H> {
                                 .join("\n"),
                         )
                     })?;
-                self.procedures.extend(
-                    loaded
-                        .into_iter()
-                        .map(|(name, procedure)| (name, Arc::new(procedure))),
-                );
+                self.procedures
+                    .extend(loaded.into_iter().map(|(name, mut procedure)| {
+                        procedure.external_source = Some(procedure_name.clone());
+                        (name, Arc::new(procedure))
+                    }));
             }
         }
         let procedure = self

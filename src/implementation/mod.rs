@@ -17,7 +17,10 @@ pub use model::{
     GraphicsResult, Program, Span, StoredElementKind, StoredScalar, StoredValue, SystemArgument,
     Value,
 };
-pub use runtime::{Execution, Host, Interpreter};
+pub use runtime::{
+    DebugAction, DebugLocation, DebugSnapshot, DebugSource, DebugValue, Execution, Host,
+    Interpreter,
+};
 pub use syntax::parse;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
