@@ -90,10 +90,19 @@ impl<H: Host> Interpreter<H> {
     pub(super) fn execute_list(
         &mut self,
         statements: &[Stmt],
-        line: i64,
+        source_line: &ProgramLine,
+        path: &[usize],
     ) -> Result<Flow, RuntimeError> {
-        for stmt in statements {
-            match self.execute(stmt, line)? {
+        let mut child_path = Vec::new();
+        if self.host.debug_enabled() && self.host.debug_each_statement() {
+            child_path.extend_from_slice(path);
+            child_path.push(0);
+        }
+        for (index, stmt) in statements.iter().enumerate() {
+            if let Some(last) = child_path.last_mut() {
+                *last = index;
+            }
+            match self.execute(stmt, source_line, &child_path)? {
                 Flow::Next => {}
                 flow @ (Flow::Jump(_) | Flow::Return(_) | Flow::Terminate) => return Ok(flow),
             }

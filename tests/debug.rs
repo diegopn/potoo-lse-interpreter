@@ -305,3 +305,64 @@ fn uninitialized_reference_is_reported_without_creating_a_value() {
     assert!(values.contains(&("a".into(), DebugValue::Uninitialized)));
     assert_eq!(interpreter.host().output, "4 \n");
 }
+
+#[test]
+fn statement_callbacks_are_opt_in_and_cancel_before_effects() {
+    struct StatementHost {
+        inner: TestHost,
+        paths: Vec<Vec<usize>>,
+        stop: bool,
+    }
+    impl Host for StatementHost {
+        fn input(&mut self) -> Result<String, String> {
+            unreachable!()
+        }
+        fn output(&mut self, text: &str) -> Result<(), String> {
+            self.inner.output(text)
+        }
+        fn newline(&mut self, count: usize) -> Result<(), String> {
+            self.inner.newline(count)
+        }
+        fn pause(&mut self, _: i64) -> Result<(), String> {
+            unreachable!()
+        }
+        fn date_time(&mut self) -> Result<String, String> {
+            unreachable!()
+        }
+        fn random_unit(&mut self) -> Result<f64, String> {
+            unreachable!()
+        }
+        fn should_stop(&mut self) -> bool {
+            self.stop
+        }
+        fn debug_enabled(&self) -> bool {
+            true
+        }
+        fn debug_each_statement(&self) -> bool {
+            true
+        }
+        fn debug_statement(
+            &mut self,
+            _: &DebugLocation,
+            path: &[usize],
+            _: &DebugSnapshot,
+        ) -> DebugAction {
+            self.paths.push(path.to_vec());
+            if path == [1] {
+                self.stop = true;
+            }
+            DebugAction::Continue
+        }
+    }
+    let program = parse("10 X <- 1; AFFICHER X; X <- 2").unwrap();
+    let mut interpreter = Interpreter::new(StatementHost {
+        inner: TestHost::default(),
+        paths: vec![],
+        stop: false,
+    });
+    assert!(interpreter.run(&program).is_err());
+    assert!(interpreter.was_stopped());
+    assert_eq!(interpreter.host().paths, [vec![0], vec![1]]);
+    assert!(interpreter.host().inner.output.is_empty());
+    assert_eq!(interpreter.last_error_location().unwrap().label, 10);
+}

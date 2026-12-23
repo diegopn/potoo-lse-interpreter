@@ -12,6 +12,21 @@ pub trait Host {
     fn debug_event(&mut self, _location: &DebugLocation, _snapshot: &DebugSnapshot) -> DebugAction {
         DebugAction::Continue
     }
+    /// Opt in to callbacks before each statement, including nested statements.
+    /// When enabled, these callbacks replace the numbered-line callback.
+    fn debug_each_statement(&self) -> bool {
+        false
+    }
+    /// The zero-based path identifies a statement within its numbered line.
+    /// Each subsequent index selects a statement in a nested block or branch.
+    fn debug_statement(
+        &mut self,
+        location: &DebugLocation,
+        _path: &[usize],
+        snapshot: &DebugSnapshot,
+    ) -> DebugAction {
+        self.debug_event(location, snapshot)
+    }
     fn input(&mut self) -> Result<String, String>;
     fn output(&mut self, text: &str) -> Result<(), String>;
     fn newline(&mut self, count: usize) -> Result<(), String>;

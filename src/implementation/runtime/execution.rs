@@ -9,7 +9,7 @@ impl<H: Host> Interpreter<H> {
         let mut pc = 0;
         while pc < lines.len() {
             let line = &lines[pc];
-            if self.host.should_stop() {
+            if self.host.debug_enabled() && self.host.should_stop() {
                 self.stopped = true;
                 let location = self.location(line);
                 self.last_error_location.get_or_insert(location);
@@ -21,7 +21,7 @@ impl<H: Host> Interpreter<H> {
                 self.last_error_location.get_or_insert(location);
                 return Err(fail("limite d'exécution dépassée"));
             }
-            if self.host.debug_enabled() {
+            if self.host.debug_enabled() && !self.host.debug_each_statement() {
                 let location = self.location(line);
                 let snapshot = self.debug_snapshot();
                 if self.host.debug_event(&location, &snapshot) == DebugAction::Stop {
@@ -31,8 +31,8 @@ impl<H: Host> Interpreter<H> {
                 }
             }
             let mut jumped = false;
-            for stmt in &line.statements {
-                let flow = self.execute(stmt, line.label).map_err(|error| {
+            for (index, stmt) in line.statements.iter().enumerate() {
+                let flow = self.execute(stmt, line, &[index]).map_err(|error| {
                     let location = self.location(line);
                     self.last_error_location.get_or_insert(location);
                     error
@@ -78,7 +78,33 @@ impl<H: Host> Interpreter<H> {
         }
         Ok(Flow::Next)
     }
-    pub(super) fn execute(&mut self, stmt: &Stmt, line: i64) -> Result<Flow, RuntimeError> {
+    pub(super) fn execute(
+        &mut self,
+        stmt: &Stmt,
+        source_line: &ProgramLine,
+        path: &[usize],
+    ) -> Result<Flow, RuntimeError> {
+        if self.host.should_stop() {
+            self.stopped = true;
+            if self.last_error_location.is_none() {
+                self.last_error_location = Some(self.location(source_line));
+            }
+            return Err(fail("exécution interrompue"));
+        }
+        if self.host.debug_enabled() && self.host.debug_each_statement() {
+            let location = self.location(source_line);
+            let snapshot = self.debug_snapshot();
+            if self.host.debug_statement(&location, path, &snapshot) == DebugAction::Stop
+                || self.host.should_stop()
+            {
+                self.stopped = true;
+                if self.last_error_location.is_none() {
+                    self.last_error_location = Some(self.location(source_line));
+                }
+                return Err(fail("exécution interrompue"));
+            }
+        }
+        let line = source_line.label;
         match stmt {
             Stmt::Declaration(..) | Stmt::GraphicDeclaration(..) | Stmt::ArrayDeclaration(..) => {
                 self.execute_declaration(stmt, line)
@@ -93,7 +119,7 @@ impl<H: Host> Interpreter<H> {
             | Stmt::Block(..)
             | Stmt::ProcedureCall(..)
             | Stmt::Return(..)
-            | Stmt::Terminate => self.execute_control(stmt, line),
+            | Stmt::Terminate => self.execute_control(stmt, line, source_line, path),
             Stmt::StoreRecord { .. }
             | Stmt::LoadRecord { .. }
             | Stmt::ExecuteProgram { .. }
@@ -311,7 +337,13 @@ impl<H: Host> Interpreter<H> {
         }
     }
 
-    fn execute_control(&mut self, stmt: &Stmt, line: i64) -> Result<Flow, RuntimeError> {
+    fn execute_control(
+        &mut self,
+        stmt: &Stmt,
+        line: i64,
+        source_line: &ProgramLine,
+        path: &[usize],
+    ) -> Result<Flow, RuntimeError> {
         match stmt {
             Stmt::Jump(label) => Ok(Flow::Jump(*label)),
             Stmt::For {
@@ -388,12 +420,12 @@ impl<H: Host> Interpreter<H> {
             }
             Stmt::If(condition, yes, no) => {
                 if as_bool(self.eval(condition)?)? {
-                    self.execute_list(yes, line)
+                    self.execute_list(yes, source_line, path)
                 } else {
-                    self.execute_list(no, line)
+                    self.execute_list(no, source_line, path)
                 }
             }
-            Stmt::Block(statements) => self.execute_list(statements, line),
+            Stmt::Block(statements) => self.execute_list(statements, source_line, path),
             Stmt::ProcedureCall(name, arguments) => match self.call_procedure(name, arguments)? {
                 Flow::Terminate => Ok(Flow::Terminate),
                 Flow::Jump(label) => Ok(Flow::Jump(label)),
