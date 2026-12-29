@@ -110,6 +110,7 @@ struct ForLoopState {
 enum Flow {
     Next,
     Jump(i64),
+    JumpAfter(i64),
     Return(Option<Value>),
     Terminate,
 }
@@ -205,7 +206,9 @@ impl<H: Host> Interpreter<H> {
         match self.execute_lines(&program.lines, &program.labels)? {
             Flow::Next | Flow::Terminate => {}
             Flow::Return(_) => return Err(fail("RETOUR ou RESULTAT hors d'une procédure")),
-            Flow::Jump(label) => return Err(fail(format!("étiquette {label} inconnue"))),
+            Flow::Jump(label) | Flow::JumpAfter(label) => {
+                return Err(fail(format!("étiquette {label} inconnue")));
+            }
         }
         Ok(Execution {
             variables: self.variables.clone(),

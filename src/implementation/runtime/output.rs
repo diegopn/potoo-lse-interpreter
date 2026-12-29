@@ -104,7 +104,9 @@ impl<H: Host> Interpreter<H> {
             }
             match self.execute(stmt, source_line, &child_path)? {
                 Flow::Next => {}
-                flow @ (Flow::Jump(_) | Flow::Return(_) | Flow::Terminate) => return Ok(flow),
+                flow @ (Flow::Jump(_) | Flow::JumpAfter(_) | Flow::Return(_) | Flow::Terminate) => {
+                    return Ok(flow);
+                }
             }
         }
         Ok(Flow::Next)

@@ -4,8 +4,9 @@ impl<H: Host> Interpreter<H> {
     pub(super) fn local_frame_index(&self, name: &str) -> Option<usize> {
         let key = name.to_ascii_lowercase();
         self.frames
-            .iter()
-            .rposition(|frame| frame.procedure.locals.contains(&key))
+            .last()
+            .filter(|frame| frame.procedure.locals.contains(&key))
+            .map(|_| self.frames.len() - 1)
     }
     pub(super) fn location_for_name(&self, name: &str) -> VariableLocation {
         let key = name.to_ascii_lowercase();

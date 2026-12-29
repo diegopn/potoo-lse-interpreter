@@ -103,7 +103,7 @@ fn cli_preserves_unicode_substring_modify_pointer_and_letter_run() {
 #[test]
 fn cli_flushes_large_buffered_output_before_exit() {
     let output = run_source(
-        "10 I <- 0\n20 FAIRE 30 POUR I <- 1 JUSQUA 9999\n30 AFFICHER 'x'\n",
+        "10 I <- 0\n20 FAIRE 30 POUR I <- 1 JUSQUA 10000\n30 AFFICHER 'x'\n",
         &[],
         None,
     );
@@ -136,4 +136,60 @@ fn cli_rejects_malformed_source_with_useful_diagnostic() {
         stderr.to_lowercase().contains("numéro"),
         "missing useful diagnostic: {stderr}"
     );
+}
+
+#[test]
+fn rejects_unclosed_escaped_text_and_retries_invalid_input() {
+    assert!(
+        !run_source("10 AFFICHER 'abc''\n", &[], None)
+            .status
+            .success()
+    );
+    assert_output(
+        &run_source("10 LIRE X\n20 AFFICHER X\n", &[], Some(b"abc\n42\n")),
+        b"42 \n",
+    );
+    assert!(
+        !run_source("10 LIRE X\n", &[], Some(b"abc\n"))
+            .status
+            .success()
+    );
+    assert_output(
+        &run_source("10 AFFICHER REP('',1000000000)\n", &[], None),
+        b"\n",
+    );
+}
+
+#[test]
+fn storage_cannot_delete_an_unrelated_file() {
+    let directory = env::temp_dir().join(format!("potoo-lse-storage-{}", std::process::id()));
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join("victim"), "ordinary data").unwrap();
+    let source = SourceFile::new("lse", "10 SUPPRIMER 'victim'\n");
+    let output = Command::new(env!("CARGO_BIN_EXE_potoo-lse"))
+        .arg(&source.0)
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(
+        fs::read_to_string(directory.join("victim")).unwrap(),
+        "ordinary data"
+    );
+    let source = SourceFile::new(
+        "lse",
+        "10 X <- 42\n20 GARER X, 1, 'records', S\n30 SUPPRIMER 'records'\n",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_potoo-lse"))
+        .arg(&source.0)
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!directory.join("records").exists());
+    fs::remove_dir_all(directory).unwrap();
 }

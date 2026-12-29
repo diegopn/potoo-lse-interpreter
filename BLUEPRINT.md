@@ -4,7 +4,7 @@
 
 Parses LSE statements, arrays, loops, expressions, display and graphics, then executes them using an explicit runtime state and values. This document describes the current local implementation and the boundaries future changes should preserve. The interpreter remains an independent Rust crate; IDE adapters and cross-interpreter orchestration belong outside this repository.
 
-- Package: `potoo-lse-interpreter` `0.3.0`
+- Package: `potoo-lse-interpreter` `0.4.0`
 - License: `GPL-3.0-or-later`
 - Repository: https://github.com/diegopn/potoo-lse-interpreter
 - Executable target(s):

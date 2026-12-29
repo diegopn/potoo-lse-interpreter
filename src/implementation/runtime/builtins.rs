@@ -87,6 +87,9 @@ impl<H: Host> Interpreter<H> {
                 let count = as_integer(self.eval(&args[1])?)?;
                 let count = usize::try_from(count)
                     .map_err(|_| fail("REP attend une répétition entière non négative"))?;
+                if text.is_empty() || count == 0 {
+                    return Ok(Value::Text(String::new()));
+                }
                 let capacity = text
                     .len()
                     .checked_mul(count)

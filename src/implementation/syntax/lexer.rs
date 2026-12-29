@@ -94,7 +94,7 @@ pub(super) fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
                 at += current.len_utf8();
                 column += 1;
             }
-            if !closed && source[..at].chars().next_back() != Some('\'') {
+            if !closed {
                 return Err(Diagnostic {
                     span: Span {
                         line,

@@ -25,7 +25,9 @@ impl<H: Host> Interpreter<H> {
             Expr::ProcedureCall(name, arguments) => match self.call_procedure(name, arguments)? {
                 Flow::Return(Some(value)) => Ok(value),
                 Flow::Terminate => Err(fail("le programme s'est terminé dans une procédure")),
-                Flow::Jump(label) => Err(fail(format!("étiquette {label} inconnue"))),
+                Flow::Jump(label) | Flow::JumpAfter(label) => {
+                    Err(fail(format!("étiquette {label} inconnue")))
+                }
                 Flow::Return(None) | Flow::Next => {
                     Err(fail(format!("`&{name}` ne retourne aucune valeur")))
                 }

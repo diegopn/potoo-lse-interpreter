@@ -39,13 +39,18 @@ impl<H: Host> Interpreter<H> {
                 })?;
                 match flow {
                     Flow::Next => {}
-                    Flow::Jump(label) => {
+                    flow @ (Flow::Jump(_) | Flow::JumpAfter(_)) => {
+                        let (label, after) = match flow {
+                            Flow::Jump(label) => (label, false),
+                            Flow::JumpAfter(label) => (label, true),
+                            _ => unreachable!(),
+                        };
                         let Some(target) = labels.get(&label) else {
                             let location = self.location(line);
                             self.last_error_location.get_or_insert(location);
                             return Err(fail(format!("étiquette {label} inconnue")));
                         };
-                        pc = *target;
+                        pc = *target + usize::from(after);
                         jumped = true;
                         break;
                     }
@@ -415,7 +420,7 @@ impl<H: Host> Interpreter<H> {
                     self.loop_states.insert(loop_key, state);
                     Ok(Flow::Next)
                 } else {
-                    Ok(Flow::Jump(state.end_label))
+                    Ok(Flow::JumpAfter(state.end_label))
                 }
             }
             Stmt::If(condition, yes, no) => {
@@ -429,6 +434,7 @@ impl<H: Host> Interpreter<H> {
             Stmt::ProcedureCall(name, arguments) => match self.call_procedure(name, arguments)? {
                 Flow::Terminate => Ok(Flow::Terminate),
                 Flow::Jump(label) => Ok(Flow::Jump(label)),
+                Flow::JumpAfter(label) => Ok(Flow::JumpAfter(label)),
                 Flow::Return(_) | Flow::Next => Ok(Flow::Next),
             },
             Stmt::Return(expression) => {
@@ -511,6 +517,22 @@ impl<H: Host> Interpreter<H> {
         }
     }
 
+    fn read_typed_value(&mut self, kind: VariableKind) -> Result<Value, RuntimeError> {
+        if kind == VariableKind::Graphic {
+            return Err(fail("LIRE ne prend pas en charge les formes graphiques"));
+        }
+        loop {
+            if self.host.should_stop() {
+                self.stopped = true;
+                return Err(fail("exécution interrompue"));
+            }
+            let raw = self.host.input().map_err(fail)?;
+            if let Ok(value) = parse_input_value(kind, raw) {
+                return Ok(value);
+            }
+        }
+    }
+
     fn execute_io(&mut self, stmt: &Stmt, line: i64) -> Result<Flow, RuntimeError> {
         match stmt {
             Stmt::Read { names, prompt } => {
@@ -525,8 +547,7 @@ impl<H: Host> Interpreter<H> {
                             (array.kind, array.elements.len())
                         };
                         for index in 0..element_count {
-                            let raw = self.host.input().map_err(fail)?;
-                            let value = parse_input_value(kind, raw)?;
+                            let value = self.read_typed_value(kind)?;
                             array.borrow_mut().elements[index] = value;
                         }
                         continue;
@@ -540,8 +561,7 @@ impl<H: Host> Interpreter<H> {
                             "la variable `{name}` doit être déclarée avant son utilisation"
                         )));
                     }
-                    let raw = self.host.input().map_err(fail)?;
-                    let value = parse_input_value(kind, raw)?;
+                    let value = self.read_typed_value(kind)?;
                     self.set_variable(&key, value)?;
                 }
                 Ok(Flow::Next)
