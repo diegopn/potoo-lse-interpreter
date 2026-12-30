@@ -146,9 +146,7 @@ impl<H: Host> Interpreter<H> {
         let mut names = std::collections::BTreeSet::new();
         let mut omitted_variables = false;
         for name in self.variables.keys().chain(
-            self.frames
-                .iter()
-                .flat_map(|f| f.values.keys().chain(f.aliases.keys())),
+            self.frames.last().into_iter().flat_map(|f| f.values.keys().chain(f.aliases.keys())),
         ) {
             names.insert(name.as_str());
             if names.len() > MAX_DEBUG_VARIABLES {

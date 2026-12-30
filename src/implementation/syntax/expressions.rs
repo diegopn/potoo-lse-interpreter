@@ -4,6 +4,8 @@ pub(super) struct ExprParser {
     tokens: Vec<Token>,
     at: usize,
     line: usize,
+    depth: usize,
+    binary_nodes: usize,
 }
 impl ExprParser {
     pub(super) fn parse(source: &str, line: usize) -> Result<Expr, Diagnostic> {
@@ -12,6 +14,8 @@ impl ExprParser {
             tokens,
             at: 0,
             line,
+            depth: 0,
+            binary_nodes: 0,
         };
         let e = p.expr(0)?;
         if p.current().kind != Tk::Eof {
@@ -20,6 +24,16 @@ impl ExprParser {
         Ok(e)
     }
     fn expr(&mut self, min: u8) -> Result<Expr, Diagnostic> {
+        const MAX_DEPTH: usize = 64;
+        if self.depth >= MAX_DEPTH {
+            return Err(self.error("limite d’imbrication de l’expression dépassée"));
+        }
+        self.depth += 1;
+        let result = self.expr_inner(min);
+        self.depth -= 1;
+        result
+    }
+    fn expr_inner(&mut self, min: u8) -> Result<Expr, Diagnostic> {
         let mut left = self.prefix()?;
         loop {
             if self.current().kind == Tk::LBracket {
@@ -68,6 +82,11 @@ impl ExprParser {
             if prec < min {
                 break;
             }
+            // Left-associative chains also create deeply nested expression trees.
+            if self.binary_nodes >= 64 {
+                return Err(self.error("limite de complexité de l’expression dépassée"));
+            }
+            self.binary_nodes += 1;
             self.at += 1;
             let right = self.expr(if matches!(op, Op::Power) {
                 prec
