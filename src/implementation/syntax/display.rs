@@ -31,7 +31,7 @@ pub(super) fn parse_display(source: &str, line: usize) -> Result<Stmt, Vec<Diagn
     })
 }
 
-pub(super) fn find_format_end(source: &str) -> Option<usize> {
+pub(in crate::implementation) fn find_format_end(source: &str) -> Option<usize> {
     let mut quoted = false;
     let bytes = source.as_bytes();
     let mut index = 1;

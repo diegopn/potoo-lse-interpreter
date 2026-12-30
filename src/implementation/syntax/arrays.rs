@@ -1,4 +1,5 @@
 use super::*;
+use crate::catalog::keyword as kw;
 
 pub(super) fn parse_array_declaration(
     source: &str,
@@ -8,29 +9,29 @@ pub(super) fn parse_array_declaration(
     graphics: &HashMap<String, GraphicType>,
     arrays: &mut HashMap<String, VariableKind>,
 ) -> Result<Stmt, Vec<Diagnostic>> {
-    let mut rest = source["TABLEAU".len()..].trim_start();
+    let mut rest = source[kw::TABLEAU.len()..].trim_start();
     let upper = rest.to_ascii_uppercase();
-    let (kind, length) = if upper.starts_with("CHAINE")
-        && upper["CHAINE".len()..]
+    let (kind, length) = if upper.starts_with(kw::CHAINE)
+        && upper[kw::CHAINE.len()..]
             .chars()
             .next()
             .is_none_or(char::is_whitespace)
     {
-        (VariableKind::Text, "CHAINE".len())
-    } else if upper.starts_with("BOOLEEN")
-        && upper["BOOLEEN".len()..]
+        (VariableKind::Text, kw::CHAINE.len())
+    } else if upper.starts_with(kw::BOOLEEN)
+        && upper[kw::BOOLEEN.len()..]
             .chars()
             .next()
             .is_none_or(char::is_whitespace)
     {
-        (VariableKind::Boolean, "BOOLEEN".len())
-    } else if upper.starts_with("FORME")
-        && upper["FORME".len()..]
+        (VariableKind::Boolean, kw::BOOLEEN.len())
+    } else if upper.starts_with(kw::FORME)
+        && upper[kw::FORME.len()..]
             .chars()
             .next()
             .is_none_or(char::is_whitespace)
     {
-        (VariableKind::Graphic, "FORME".len())
+        (VariableKind::Graphic, kw::FORME.len())
     } else {
         (VariableKind::Real, 0)
     };

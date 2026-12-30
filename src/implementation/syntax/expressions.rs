@@ -1,9 +1,12 @@
 use super::*;
+use crate::catalog::keyword as kw;
 
 pub(super) struct ExprParser {
     tokens: Vec<Token>,
     at: usize,
     line: usize,
+    depth: usize,
+    binary_nodes: usize,
 }
 impl ExprParser {
     pub(super) fn parse(source: &str, line: usize) -> Result<Expr, Diagnostic> {
@@ -12,6 +15,8 @@ impl ExprParser {
             tokens,
             at: 0,
             line,
+            depth: 0,
+            binary_nodes: 0,
         };
         let e = p.expr(0)?;
         if p.current().kind != Tk::Eof {
@@ -20,6 +25,16 @@ impl ExprParser {
         Ok(e)
     }
     fn expr(&mut self, min: u8) -> Result<Expr, Diagnostic> {
+        const MAX_DEPTH: usize = 64;
+        if self.depth >= MAX_DEPTH {
+            return Err(self.error("limite d’imbrication de l’expression dépassée"));
+        }
+        self.depth += 1;
+        let result = self.expr_inner(min);
+        self.depth -= 1;
+        result
+    }
+    fn expr_inner(&mut self, min: u8) -> Result<Expr, Diagnostic> {
         let mut left = self.prefix()?;
         loop {
             if self.current().kind == Tk::LBracket {
@@ -68,7 +83,17 @@ impl ExprParser {
             if prec < min {
                 break;
             }
+            // Left-associative chains also create deeply nested expression trees.
+            if self.binary_nodes >= 64 {
+                return Err(self.error("limite de complexité de l’expression dépassée"));
+            }
+            self.binary_nodes += 1;
             self.at += 1;
+            if matches!(self.current().kind, Tk::Plus | Tk::Minus) {
+                return Err(self.error(
+                    "parenthétez l’opérande signé après un opérateur binaire, par exemple 3 + (-2)",
+                ));
+            }
             let right = self.expr(if matches!(op, Op::Power) {
                 prec
             } else {
@@ -93,12 +118,12 @@ impl ExprParser {
                 self.at += 1;
                 Ok(Expr::Boolean(value))
             }
-            Tk::Name(n) if n.eq_ignore_ascii_case("SI") => {
+            Tk::Name(n) if n.eq_ignore_ascii_case(kw::SI) => {
                 self.at += 1;
                 let condition = self.expr(0)?;
-                self.expect_name("ALORS", "ALORS attendu dans l'expression conditionnelle")?;
+                self.expect_name(kw::ALORS, "ALORS attendu dans l'expression conditionnelle")?;
                 let yes = self.expr(0)?;
-                self.expect_name("SINON", "SINON attendu dans l'expression conditionnelle")?;
+                self.expect_name(kw::SINON, "SINON attendu dans l'expression conditionnelle")?;
                 let no = self.expr(0)?;
                 Ok(Expr::Conditional(
                     Box::new(condition),
@@ -106,13 +131,13 @@ impl ExprParser {
                     Box::new(no),
                 ))
             }
-            Tk::Name(n) if n.eq_ignore_ascii_case("NON") => {
+            Tk::Name(n) if n.eq_ignore_ascii_case(kw::NON) => {
                 self.at += 1;
                 Ok(Expr::Unary(Unary::Not, Box::new(self.expr(6)?)))
             }
             Tk::Name(n) => {
                 self.at += 1;
-                if n.eq_ignore_ascii_case("DAT") && self.current().kind != Tk::LParen {
+                if n.eq_ignore_ascii_case(kw::DAT) && self.current().kind != Tk::LParen {
                     Ok(Expr::Call(n, Vec::new()))
                 } else {
                     Ok(Expr::Variable(n))
@@ -163,8 +188,8 @@ impl ExprParser {
     }
     fn operator(&self) -> Option<(Op, u8)> {
         let x = match &self.current().kind {
-            Tk::Name(s) if s.eq_ignore_ascii_case("OU") => (Op::Or, 1),
-            Tk::Name(s) if s.eq_ignore_ascii_case("ET") => (Op::And, 2),
+            Tk::Name(s) if s.eq_ignore_ascii_case(kw::OU) => (Op::Or, 1),
+            Tk::Name(s) if s.eq_ignore_ascii_case(kw::ET) => (Op::And, 2),
             Tk::Eq => (Op::Eq, 3),
             Tk::Ne => (Op::Ne, 3),
             Tk::Lt => (Op::Lt, 3),

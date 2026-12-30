@@ -1,10 +1,22 @@
 use super::*;
+use crate::catalog::keyword as kw;
+
+mod inspection;
+pub use inspection::{SourceConstruct, SourceLineInfo, SourceSymbol, inspect_source};
 
 #[derive(Clone, Debug)]
-struct RawProgramLine {
+pub(in crate::implementation) struct RawProgramLine {
     label: i64,
     source_line: usize,
-    body: String,
+    pub(in crate::implementation) body_column: usize,
+    pub(in crate::implementation) body: String,
+}
+
+impl RawProgramLine {
+    fn column_of(&self, part: &str) -> usize {
+        let offset = part.as_ptr() as usize - self.body.as_ptr() as usize;
+        self.body_column + self.body[..offset].chars().count()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -16,18 +28,32 @@ struct ProcedureHeader {
     locals: HashSet<String>,
 }
 
-fn numbered_source_lines(source: &str) -> Result<Vec<RawProgramLine>, Vec<Diagnostic>> {
+// Comments are recognized before parsing numbered instructions.
+pub(in crate::implementation) fn comment_start(raw: &str) -> Option<usize> {
+    let text = trim_source_line(raw);
+    let star = text.find('*')?;
+    let before = &text[..star];
+    let comment = before.trim().is_empty()
+        || before.trim().parse::<i64>().is_ok()
+        || before.strip_prefix('?').is_some_and(|prefix| {
+            prefix.ends_with(char::is_whitespace)
+                && prefix
+                    .trim()
+                    .parse::<i64>()
+                    .is_ok_and(|label| (1..=32_767).contains(&label))
+        });
+    comment.then(|| raw.find('*').expect("star exists"))
+}
+
+pub(in crate::implementation) fn numbered_source_lines(
+    source: &str,
+) -> Result<Vec<RawProgramLine>, Vec<Diagnostic>> {
     let mut lines = Vec::new();
     for (index, raw) in source.lines().enumerate() {
         let source_line = index + 1;
         let mut text = trim_source_line(raw);
-        if text.is_empty() || text.starts_with('*') {
+        if text.is_empty() || comment_start(raw).is_some() {
             continue;
-        }
-        if let Some(star) = text.find('*') {
-            if text[..star].trim().parse::<i64>().is_ok() {
-                continue;
-            }
         }
         if let Some(rest) = text.strip_prefix('?') {
             text = rest.trim();
@@ -59,6 +85,14 @@ fn numbered_source_lines(source: &str) -> Result<Vec<RawProgramLine>, Vec<Diagno
         lines.push(RawProgramLine {
             label,
             source_line,
+            body_column: if body.is_empty() {
+                raw.chars().count() + 1
+            } else {
+                raw[..body.as_ptr() as usize - raw.as_ptr() as usize]
+                    .chars()
+                    .count()
+                    + 1
+            },
             body: body.to_owned(),
         });
     }
@@ -94,11 +128,11 @@ mod whitespace_tests {
     }
 }
 
-fn is_procedure_header(source: &str) -> bool {
+pub(in crate::implementation) fn is_procedure_header(source: &str) -> bool {
     let source = source.trim_start();
     source
         .get(..9)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("PROCEDURE"))
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(kw::PROCEDURE))
         && source
             .get(9..)
             .and_then(|suffix| suffix.chars().next())
@@ -106,7 +140,7 @@ fn is_procedure_header(source: &str) -> bool {
 }
 
 fn parse_procedure_header(source: &str, line: usize) -> Result<ProcedureHeader, Vec<Diagnostic>> {
-    let mut rest = source.trim()["PROCEDURE".len()..].trim_start();
+    let mut rest = source.trim()[kw::PROCEDURE.len()..].trim_start();
     let Some(rest_after_ampersand) = rest.strip_prefix('&') else {
         return Err(vec![Diagnostic {
             span: Span { line, column: 1 },
@@ -165,7 +199,7 @@ fn parse_procedure_header(source: &str, line: usize) -> Result<ProcedureHeader, 
     if !trailing.is_empty() {
         let Some(local_list) = trailing
             .get(..5)
-            .filter(|prefix| prefix.eq_ignore_ascii_case("LOCAL"))
+            .filter(|prefix| prefix.eq_ignore_ascii_case(kw::LOCAL))
             .and_then(|_| trailing.get(5..))
             .filter(|suffix| suffix.starts_with(char::is_whitespace))
         else {
@@ -253,7 +287,7 @@ fn parse_procedures(
         while index < raw_lines.len() && !is_procedure_header(&raw_lines[index].body) {
             let line = raw_lines[index].clone();
             definition_lines.insert(line.source_line);
-            let ends_procedure = line.body.trim().eq_ignore_ascii_case("RETOUR");
+            let ends_procedure = line.body.trim().eq_ignore_ascii_case(kw::RETOUR);
             body.push(line);
             index += 1;
             if ends_procedure {
@@ -271,9 +305,10 @@ fn parse_procedures(
                 if part.trim().is_empty() {
                     continue;
                 }
-                statements.push(parse_statement(
+                statements.push(parse_located_statement(
                     part.trim(),
                     raw.source_line,
+                    raw.column_of(part.trim()),
                     &mut strings,
                     &mut booleans,
                     &mut graphics,
@@ -297,6 +332,7 @@ fn parse_procedures(
             header.name.clone(),
             Procedure {
                 name: header.name,
+                external_source: None,
                 parameters: header.parameters,
                 by_value: header.by_value,
                 procedure_parameters: header.procedure_parameters,
@@ -330,9 +366,10 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
             if part.trim().is_empty() {
                 continue;
             }
-            let statement = parse_statement(
+            let statement = parse_located_statement(
                 part.trim(),
                 raw.source_line,
+                raw.column_of(part.trim()),
                 &mut strings,
                 &mut booleans,
                 &mut graphics,
@@ -375,7 +412,7 @@ pub(super) fn parse_procedure_definitions(
     parse_procedures(&raw_lines).map(|(procedures, _)| procedures)
 }
 
-pub(super) fn split_statements(source: &str) -> Vec<&str> {
+pub(in crate::implementation) fn split_statements(source: &str) -> Vec<&str> {
     let (mut parts, mut start, mut depth, mut blocks, mut quote) =
         (Vec::new(), 0_usize, 0_i32, 0_i32, false);
     let b = source.as_bytes();
@@ -404,9 +441,9 @@ pub(super) fn split_statements(source: &str) -> Vec<&str> {
                         i += 1;
                     }
                     let token = &source[token_start..i];
-                    if token.eq_ignore_ascii_case("DEBUT") {
+                    if token.eq_ignore_ascii_case(kw::DEBUT) {
                         blocks += 1;
-                    } else if token.eq_ignore_ascii_case("FIN") {
+                    } else if token.eq_ignore_ascii_case(kw::FIN) {
                         blocks -= 1;
                     }
                     continue;
@@ -445,9 +482,9 @@ pub(super) fn matching_block_end(source: &str, after_open: usize) -> Option<usiz
                 i += 1;
             }
             let token = &source[start..i];
-            if token.eq_ignore_ascii_case("DEBUT") {
+            if token.eq_ignore_ascii_case(kw::DEBUT) {
                 depth += 1;
-            } else if token.eq_ignore_ascii_case("FIN") {
+            } else if token.eq_ignore_ascii_case(kw::FIN) {
                 depth -= 1;
                 if depth == 0 {
                     return Some(start);

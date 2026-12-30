@@ -1,4 +1,5 @@
 use super::*;
+use crate::catalog::keyword as kw;
 
 impl<H: Host> Interpreter<H> {
     pub(super) fn execute_lines(
@@ -8,23 +9,60 @@ impl<H: Host> Interpreter<H> {
     ) -> Result<Flow, RuntimeError> {
         let mut pc = 0;
         while pc < lines.len() {
+            let line = &lines[pc];
+            if self.host.debug_enabled() && self.host.should_stop() {
+                self.stopped = true;
+                let location = self.location(line);
+                self.last_error_location.get_or_insert(location);
+                return Err(fail("exécution interrompue"));
+            }
             self.steps_executed += 1;
             if self.steps_executed > self.step_limit {
+                let location = self.location(line);
+                self.last_error_location.get_or_insert(location);
                 return Err(fail("limite d'exécution dépassée"));
             }
-            let line = &lines[pc];
+            if self.host.debug_enabled() && !self.host.debug_each_statement() {
+                let location = self.location(line);
+                let snapshot = self.debug_snapshot();
+                if self.host.debug_event(&location, &snapshot) == DebugAction::Stop {
+                    self.stopped = true;
+                    self.last_error_location.get_or_insert(location);
+                    return Err(fail("exécution interrompue"));
+                }
+            }
             let mut jumped = false;
-            for stmt in &line.statements {
-                match self.execute(stmt, line.label)? {
+            for (index, stmt) in line.statements.iter().enumerate() {
+                let flow = self.execute(stmt, line, &[index]).map_err(|error| {
+                    let location = self.location(line);
+                    self.last_error_location.get_or_insert(location);
+                    error
+                })?;
+                match flow {
                     Flow::Next => {}
-                    Flow::Jump(label) => {
-                        pc = *labels
-                            .get(&label)
-                            .ok_or_else(|| fail(&format!("étiquette {label} inconnue")))?;
+                    flow @ (Flow::Jump(_) | Flow::JumpAfter(_)) => {
+                        let (label, after) = match flow {
+                            Flow::Jump(label) => (label, false),
+                            Flow::JumpAfter(label) => (label, true),
+                            _ => unreachable!(),
+                        };
+                        let Some(target) = labels.get(&label) else {
+                            let location = self.location(line);
+                            self.last_error_location.get_or_insert(location);
+                            return Err(fail(format!("étiquette {label} inconnue")));
+                        };
+                        pc = *target + usize::from(after);
                         jumped = true;
                         break;
                     }
-                    return_flow @ (Flow::Return(_) | Flow::Terminate) => return Ok(return_flow),
+                    return_flow @ Flow::Return(_) => {
+                        if self.frames.is_empty() {
+                            let location = self.location(line);
+                            self.last_error_location.get_or_insert(location);
+                        }
+                        return Ok(return_flow);
+                    }
+                    Flow::Terminate => return Ok(Flow::Terminate),
                 }
             }
             if !jumped {
@@ -33,9 +71,12 @@ impl<H: Host> Interpreter<H> {
                         .then_some(header.1)
                 });
                 if let Some(header) = loop_header {
-                    pc = *labels
-                        .get(&header)
-                        .ok_or_else(|| fail(&format!("étiquette de boucle {header} inconnue")))?;
+                    let Some(target) = labels.get(&header) else {
+                        let location = self.location(line);
+                        self.last_error_location.get_or_insert(location);
+                        return Err(fail(format!("étiquette de boucle {header} inconnue")));
+                    };
+                    pc = *target;
                 } else {
                     pc += 1;
                 }
@@ -43,8 +84,42 @@ impl<H: Host> Interpreter<H> {
         }
         Ok(Flow::Next)
     }
-    pub(super) fn execute(&mut self, stmt: &Stmt, line: i64) -> Result<Flow, RuntimeError> {
-        match stmt {
+    pub(super) fn execute(
+        &mut self,
+        stmt: &Stmt,
+        source_line: &ProgramLine,
+        path: &[usize],
+    ) -> Result<Flow, RuntimeError> {
+        let (column, stmt) = match stmt {
+            Stmt::Located(column, inner) => (*column, inner.as_ref()),
+            _ => (1, stmt),
+        };
+        if self.host.should_stop() {
+            self.stopped = true;
+            if self.last_error_location.is_none() {
+                let mut location = self.location(source_line);
+                location.source_column = column;
+                self.last_error_location = Some(location);
+            }
+            return Err(fail("exécution interrompue"));
+        }
+        if self.host.debug_enabled() && self.host.debug_each_statement() {
+            let mut location = self.location(source_line);
+            location.source_column = column;
+            let snapshot = self.debug_snapshot();
+            if self.host.debug_statement(&location, path, &snapshot) == DebugAction::Stop
+                || self.host.should_stop()
+            {
+                self.stopped = true;
+                if self.last_error_location.is_none() {
+                    self.last_error_location = Some(location);
+                }
+                return Err(fail("exécution interrompue"));
+            }
+        }
+        let line = source_line.label;
+        let result = match stmt {
+            Stmt::Located(..) => unreachable!("statement location was unwrapped"),
             Stmt::Declaration(..) | Stmt::GraphicDeclaration(..) | Stmt::ArrayDeclaration(..) => {
                 self.execute_declaration(stmt, line)
             }
@@ -58,13 +133,19 @@ impl<H: Host> Interpreter<H> {
             | Stmt::Block(..)
             | Stmt::ProcedureCall(..)
             | Stmt::Return(..)
-            | Stmt::Terminate => self.execute_control(stmt, line),
+            | Stmt::Terminate => self.execute_control(stmt, line, source_line, path),
             Stmt::StoreRecord { .. }
             | Stmt::LoadRecord { .. }
             | Stmt::ExecuteProgram { .. }
             | Stmt::DeleteRecords { .. } => self.execute_external(stmt, line),
             Stmt::Read { .. } | Stmt::Display { .. } | Stmt::Pause => self.execute_io(stmt, line),
+        };
+        if result.is_err() && self.last_error_location.is_none() {
+            let mut location = self.location(source_line);
+            location.source_column = column;
+            self.last_error_location = Some(location);
         }
+        result
     }
 
     fn execute_declaration(&mut self, stmt: &Stmt, _line: i64) -> Result<Flow, RuntimeError> {
@@ -190,32 +271,32 @@ impl<H: Host> Interpreter<H> {
             Stmt::GraphicCommand(name, expressions) => {
                 let arguments = self.graphics_arguments(expressions)?;
                 match name.as_str() {
-                    "TRACE" => {
+                    kw::TRACE => {
                         require_graphic_text(&arguments, 0, name)?;
                     }
-                    "INSERER" => {
+                    kw::INSERER => {
                         require_graphic_object(&arguments, 0, GraphicType::Page, name)?;
                         require_graphic_object(&arguments, 1, GraphicType::Form, name)?;
                     }
-                    "CADRER" => {
+                    kw::CADRER => {
                         require_graphic_object(&arguments, 0, GraphicType::Page, name)?;
                         for index in 1..5 {
                             require_graphic_number(&arguments, index, name)?;
                         }
                     }
-                    "TRANSFERER" => {
+                    kw::TRANSFERER => {
                         require_graphic_object(&arguments, 0, GraphicType::Page, name)?;
                         require_graphic_number(&arguments, 1, name)?;
                     }
-                    "MARGER" => {
+                    kw::MARGER => {
                         for index in 0..5 {
                             require_graphic_number(&arguments, index, name)?;
                         }
                     }
-                    "ALLUMER" | "ETEINDRE" | "NETTOYER" => {
+                    kw::ALLUMER | kw::ETEINDRE | kw::NETTOYER => {
                         require_graphic_number(&arguments, 0, name)?;
                     }
-                    "CIBLE" => {}
+                    kw::CIBLE => {}
                     _ => return Err(fail(format!("commande graphique `{name}` inconnue"))),
                 }
                 self.host.graphics_command(name, &arguments).map_err(fail)?;
@@ -276,7 +357,13 @@ impl<H: Host> Interpreter<H> {
         }
     }
 
-    fn execute_control(&mut self, stmt: &Stmt, line: i64) -> Result<Flow, RuntimeError> {
+    fn execute_control(
+        &mut self,
+        stmt: &Stmt,
+        line: i64,
+        source_line: &ProgramLine,
+        path: &[usize],
+    ) -> Result<Flow, RuntimeError> {
         match stmt {
             Stmt::Jump(label) => Ok(Flow::Jump(*label)),
             Stmt::For {
@@ -348,20 +435,21 @@ impl<H: Host> Interpreter<H> {
                     self.loop_states.insert(loop_key, state);
                     Ok(Flow::Next)
                 } else {
-                    Ok(Flow::Jump(state.end_label))
+                    Ok(Flow::JumpAfter(state.end_label))
                 }
             }
             Stmt::If(condition, yes, no) => {
                 if as_bool(self.eval(condition)?)? {
-                    self.execute_list(yes, line)
+                    self.execute_list(yes, source_line, path)
                 } else {
-                    self.execute_list(no, line)
+                    self.execute_list(no, source_line, path)
                 }
             }
-            Stmt::Block(statements) => self.execute_list(statements, line),
+            Stmt::Block(statements) => self.execute_list(statements, source_line, path),
             Stmt::ProcedureCall(name, arguments) => match self.call_procedure(name, arguments)? {
                 Flow::Terminate => Ok(Flow::Terminate),
                 Flow::Jump(label) => Ok(Flow::Jump(label)),
+                Flow::JumpAfter(label) => Ok(Flow::JumpAfter(label)),
                 Flow::Return(_) | Flow::Next => Ok(Flow::Next),
             },
             Stmt::Return(expression) => {
@@ -444,6 +532,22 @@ impl<H: Host> Interpreter<H> {
         }
     }
 
+    fn read_typed_value(&mut self, kind: VariableKind) -> Result<Value, RuntimeError> {
+        if kind == VariableKind::Graphic {
+            return Err(fail("LIRE ne prend pas en charge les formes graphiques"));
+        }
+        loop {
+            if self.host.should_stop() {
+                self.stopped = true;
+                return Err(fail("exécution interrompue"));
+            }
+            let raw = self.host.input().map_err(fail)?;
+            if let Ok(value) = parse_input_value(kind, raw) {
+                return Ok(value);
+            }
+        }
+    }
+
     fn execute_io(&mut self, stmt: &Stmt, line: i64) -> Result<Flow, RuntimeError> {
         match stmt {
             Stmt::Read { names, prompt } => {
@@ -458,8 +562,7 @@ impl<H: Host> Interpreter<H> {
                             (array.kind, array.elements.len())
                         };
                         for index in 0..element_count {
-                            let raw = self.host.input().map_err(fail)?;
-                            let value = parse_input_value(kind, raw)?;
+                            let value = self.read_typed_value(kind)?;
                             array.borrow_mut().elements[index] = value;
                         }
                         continue;
@@ -473,8 +576,7 @@ impl<H: Host> Interpreter<H> {
                             "la variable `{name}` doit être déclarée avant son utilisation"
                         )));
                     }
-                    let raw = self.host.input().map_err(fail)?;
-                    let value = parse_input_value(kind, raw)?;
+                    let value = self.read_typed_value(kind)?;
                     self.set_variable(&key, value)?;
                 }
                 Ok(Flow::Next)

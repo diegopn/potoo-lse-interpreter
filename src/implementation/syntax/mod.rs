@@ -10,15 +10,23 @@ mod parser;
 mod statements;
 
 use arrays::parse_array_declaration;
-use display::{find_format_end, parse_display, parse_display_formats, split_commas};
+pub(super) use display::find_format_end;
+use display::{parse_display, parse_display_formats, split_commas};
+pub(super) fn argument_sources(source: &str) -> Vec<&str> {
+    split_commas(source)
+}
 use expressions::ExprParser;
 use graphics::parse_graphic_command;
-use lexer::lex;
+pub(super) use lexer::lex;
+pub(super) use lexer::{lex_for_editor, lex_with_regions};
 use loops::{parse_for_statement, valid_identifier};
-use parser::{matching_block_end, split_statements};
-use statements::{assignment_position, parse_statement};
+use parser::matching_block_end;
+pub(super) use parser::{is_procedure_header, numbered_source_lines, split_statements};
+pub(super) use statements::{assignment_position, strip_outer_parentheses};
+pub(super) use statements::{parse_located_statement, parse_statement};
 
-pub use parser::parse;
+pub(super) use parser::comment_start;
+pub use parser::{SourceConstruct, SourceLineInfo, SourceSymbol, inspect_source, parse};
 
 pub(super) fn parse_procedure_definitions(
     source: &str,

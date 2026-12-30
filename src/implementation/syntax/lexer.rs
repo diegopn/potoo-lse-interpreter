@@ -1,14 +1,43 @@
 use super::*;
 
-pub(super) fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
+pub(in crate::implementation) fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
+    lex_with_regions(source, line, |_, _| {})
+}
+
+pub(in crate::implementation) fn lex_with_regions(
+    source: &str,
+    line: usize,
+    literal: impl FnMut(std::ops::Range<usize>, bool),
+) -> Result<Vec<Token>, Diagnostic> {
+    lex_inner(source, line, literal, |_, _| {}, None)
+}
+
+pub(in crate::implementation) fn lex_for_editor(
+    source: &str,
+    lexeme: impl FnMut(std::ops::Range<usize>, bool),
+    cancelled: &dyn Fn() -> bool,
+) -> Option<()> {
+    lex_inner(source, 1, |_, _| {}, lexeme, Some(cancelled)).ok()?;
+    (!cancelled()).then_some(())
+}
+
+fn lex_inner(
+    source: &str,
+    line: usize,
+    mut literal: impl FnMut(std::ops::Range<usize>, bool),
+    mut lexeme: impl FnMut(std::ops::Range<usize>, bool),
+    cancelled: Option<&dyn Fn() -> bool>,
+) -> Result<Vec<Token>, Diagnostic> {
     let mut at = 0;
     let mut column = 1;
+    let mut next_check = 0;
     let mut tokens = Vec::new();
     while at < source.len() {
         let c = source[at..]
             .chars()
             .next()
             .expect("byte offset must point to a character boundary");
+        check_cancelled(cancelled, column, &mut next_check, line)?;
         let token_column = column;
         if c.is_whitespace() {
             at += c.len_utf8();
@@ -23,6 +52,7 @@ pub(super) fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
                         || literal[1..5].eq_ignore_ascii_case(b"FAUX"))
             })
         {
+            lexeme(token_column - 1..token_column + 5, true);
             let literal = &source.as_bytes()[at + 1..at + 5];
             tokens.push(Token {
                 kind: Tk::Boolean(literal.eq_ignore_ascii_case(b"VRAI")),
@@ -73,6 +103,7 @@ pub(super) fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
             let mut text = String::new();
             let mut closed = false;
             while at < source.len() {
+                check_cancelled(cancelled, column, &mut next_check, line)?;
                 let current = source[at..]
                     .chars()
                     .next()
@@ -94,7 +125,11 @@ pub(super) fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
                 at += current.len_utf8();
                 column += 1;
             }
-            if !closed && source[..at].chars().next_back() != Some('\'') {
+            literal(token_column - 1..column - 1, closed);
+            if !closed && cancelled.is_some() {
+                break;
+            }
+            if !closed {
                 return Err(Diagnostic {
                     span: Span {
                         line,
@@ -112,6 +147,7 @@ pub(super) fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
         if c.is_ascii_digit() {
             let start = at;
             while at < source.len() {
+                check_cancelled(cancelled, column, &mut next_check, line)?;
                 let byte = source.as_bytes()[at];
                 if byte.is_ascii_digit() || byte == b'.' {
                     at += 1;
@@ -120,14 +156,19 @@ pub(super) fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
                     break;
                 }
             }
+            lexeme(token_column - 1..column - 1, false);
             let raw = &source[start..at];
-            let number = raw.parse().map_err(|_| Diagnostic {
-                span: Span {
-                    line,
-                    column: token_column,
-                },
-                message: "constante numérique incorrecte".into(),
-            })?;
+            let number = if cancelled.is_some() {
+                raw.parse().unwrap_or(0.0)
+            } else {
+                raw.parse().map_err(|_| Diagnostic {
+                    span: Span {
+                        line,
+                        column: token_column,
+                    },
+                    message: "constante numérique incorrecte".into(),
+                })?
+            };
             tokens.push(Token {
                 kind: Tk::Real(number),
                 column: token_column,
@@ -137,6 +178,7 @@ pub(super) fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
         if c.is_ascii_alphabetic() {
             let start = at;
             while at < source.len() {
+                check_cancelled(cancelled, column, &mut next_check, line)?;
                 let byte = source.as_bytes()[at];
                 if byte.is_ascii_alphanumeric() {
                     at += 1;
@@ -145,8 +187,9 @@ pub(super) fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
                     break;
                 }
             }
+            lexeme(token_column - 1..column - 1, true);
             let name = &source[start..at];
-            if !valid_identifier(name) {
+            if cancelled.is_none() && !valid_identifier(name) {
                 return Err(Diagnostic {
                     span: Span {
                         line,
@@ -159,6 +202,11 @@ pub(super) fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
                 kind: Tk::Name(name.to_owned()),
                 column: token_column,
             });
+            continue;
+        }
+        if cancelled.is_some() {
+            at += c.len_utf8();
+            column += 1;
             continue;
         }
         return Err(Diagnostic {
@@ -174,6 +222,24 @@ pub(super) fn lex(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
         column,
     });
     Ok(tokens)
+}
+
+fn check_cancelled(
+    cancelled: Option<&dyn Fn() -> bool>,
+    column: usize,
+    next_check: &mut usize,
+    line: usize,
+) -> Result<(), Diagnostic> {
+    if column >= *next_check {
+        if cancelled.is_some_and(|check| check()) {
+            return Err(Diagnostic {
+                span: Span { line, column },
+                message: "inspection cancelled".into(),
+            });
+        }
+        *next_check = column.saturating_add(4096);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

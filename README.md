@@ -72,6 +72,34 @@ Save a minimal program in `example.lse`:
 10 AFFICHER 42
 ```
 
+## Embedded debugging and cancellation
+
+Hosts can override `should_stop` to request cooperative cancellation at the
+next numbered instruction, including loops and procedure calls. After a run,
+`Interpreter::was_stopped` distinguishes cancellation from a language error.
+`last_error_location` provides the innermost available instruction location.
+
+To receive events, implement `Host::debug_enabled` and `Host::debug_event`.
+The callback runs before each numbered line, including lines in procedures.
+Return `DebugAction::Stop` to cancel or `Continue` to resume. A host may wait
+inside the callback to implement stepping or breakpoints. A line containing
+multiple statements produces one event. Blocking host operations must provide
+their own cancellation.
+
+`DebugLocation` carries the original one-based physical line, numeric label,
+procedure name and source identity. External source identity is the name passed
+to `load_procedure_source`. The callback receives a read-only `DebugSnapshot`
+valid for the duration of the call. It contains up to 128 visible names and
+indicates omissions. Text is limited to 4096 characters and reports truncation.
+Tables expose dimensions and type; `array_elements` reads up to 64 requested
+elements using one-based indices. Reference parameters resolve to their current
+values. Released variables disappear from the view. The normal execution path
+does not build snapshots unless debugging is enabled.
+
+Graphics remain delegated to the host. The indexed historical reference does
+not establish the transformation mathematics or rendering conventions needed
+for a compatible renderer. No geometry is inferred from the signatures.
+
 ## Development
 
 Use Rust 1.93 or later for local development. Run these commands from the repository root:

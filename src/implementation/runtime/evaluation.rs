@@ -25,7 +25,9 @@ impl<H: Host> Interpreter<H> {
             Expr::ProcedureCall(name, arguments) => match self.call_procedure(name, arguments)? {
                 Flow::Return(Some(value)) => Ok(value),
                 Flow::Terminate => Err(fail("le programme s'est terminé dans une procédure")),
-                Flow::Jump(label) => Err(fail(format!("étiquette {label} inconnue"))),
+                Flow::Jump(label) | Flow::JumpAfter(label) => {
+                    Err(fail(format!("étiquette {label} inconnue")))
+                }
                 Flow::Return(None) | Flow::Next => {
                     Err(fail(format!("`&{name}` ne retourne aucune valeur")))
                 }
@@ -89,7 +91,7 @@ impl<H: Host> Interpreter<H> {
                 let index = as_integer(self.eval(expression)?)?;
                 usize::try_from(index)
                     .ok()
-                    .filter(|index| *index > 0)
+                    .filter(|index| *index >= crate::ARRAY_LOWER_BOUND as usize)
                     .ok_or_else(|| fail("les indices de tableau commencent à 1"))
             })
             .collect()

@@ -1,4 +1,5 @@
 use super::*;
+use crate::catalog::keyword as kw;
 
 impl<H: Host> Interpreter<H> {
     pub(super) fn graphics_arguments(
@@ -27,19 +28,19 @@ impl<H: Host> Interpreter<H> {
         args: &[Expr],
     ) -> Result<Value, RuntimeError> {
         let (arity, returns_number) = match name {
-            "VEC" => (3, false),
-            "VEQ" | "VEX" | "VEY" => (1, true),
-            "MTF" | "REF" => (1, false),
-            "ROT" | "HOM" => (2, false),
-            "TRN" | "MAT" => (if name == "TRN" { 3 } else { 5 }, false),
-            "SMX" | "SMY" | "SMO" => (1, false),
-            "AFX" | "AFY" => (2, false),
+            kw::VEC => (3, false),
+            kw::VEQ | kw::VEX | kw::VEY => (1, true),
+            kw::MTF | kw::REF => (1, false),
+            kw::ROT | kw::HOM => (2, false),
+            kw::TRN | kw::MAT => (if name == kw::TRN { 3 } else { 5 }, false),
+            kw::SMX | kw::SMY | kw::SMO => (1, false),
+            kw::AFX | kw::AFY => (2, false),
             _ => return Err(fail(format!("fonction graphique `{name}` non reconnue"))),
         };
         self.arity(name, args, arity)?;
         let arguments = self.graphics_arguments(args)?;
         match name {
-            "VEC" => {
+            kw::VEC => {
                 let Some(GraphicsArgument::Text(code)) = arguments.first() else {
                     return Err(fail("VEC attend un code de forme A, C, E ou G"));
                 };
@@ -49,24 +50,34 @@ impl<H: Host> Interpreter<H> {
                 require_graphic_number(&arguments, 1, name)?;
                 require_graphic_number(&arguments, 2, name)?;
             }
-            "MTF" => {
+            kw::MTF => {
                 require_graphic_text(&arguments, 0, name)?;
             }
-            "VEQ" | "VEX" | "VEY" | "ROT" | "TRN" | "SMX" | "SMY" | "SMO" | "AFX" | "AFY"
-            | "MAT" | "HOM" => {
+            kw::VEQ
+            | kw::VEX
+            | kw::VEY
+            | kw::ROT
+            | kw::TRN
+            | kw::SMX
+            | kw::SMY
+            | kw::SMO
+            | kw::AFX
+            | kw::AFY
+            | kw::MAT
+            | kw::HOM => {
                 require_graphic_object(&arguments, 0, GraphicType::Form, name)?;
                 match name {
-                    "ROT" | "HOM" => {
+                    kw::ROT | kw::HOM => {
                         require_graphic_number(&arguments, 1, name)?;
                     }
-                    "TRN" => {
+                    kw::TRN => {
                         require_graphic_number(&arguments, 1, name)?;
                         require_graphic_number(&arguments, 2, name)?;
                     }
-                    "AFX" | "AFY" => {
+                    kw::AFX | kw::AFY => {
                         require_graphic_number(&arguments, 1, name)?;
                     }
-                    "MAT" => {
+                    kw::MAT => {
                         for index in 1..5 {
                             require_graphic_number(&arguments, index, name)?;
                         }

@@ -124,3 +124,45 @@ fn host_loaded_procedures_are_available_for_calls() {
 
     assert_eq!(execution.variables.get("x"), Some(&Value::Real(42.0)));
 }
+
+#[test]
+fn counted_loop_skips_the_terminal_line_after_exhaustion() {
+    let source =
+        "10 S <- 0\n20 FAIRE 40 POUR I <- 1 JUSQUA 3\n30 S <- S+1\n40 S <- S+10\n50 T <- S";
+    let mut interpreter = Interpreter::new(TestHost);
+    let execution = interpreter.run(&parse(source).unwrap()).unwrap();
+    assert_eq!(execution.variables.get("s"), Some(&Value::Real(33.0)));
+    assert_eq!(execution.variables.get("t"), Some(&Value::Real(33.0)));
+    let empty = source.replace("I <- 1 JUSQUA 3", "I <- 4 JUSQUA 3");
+    let execution = interpreter.run(&parse(&empty).unwrap()).unwrap();
+    assert_eq!(execution.variables.get("s"), Some(&Value::Real(0.0)));
+}
+
+#[test]
+fn procedure_does_not_see_caller_locals() {
+    let source = "10 X <- 1\n20 &AAA(5)\n30 TERMINER\n100 PROCEDURE &AAA(X) LOCAL X\n110 &BBB()\n120 RETOUR\n200 PROCEDURE &BBB()\n210 X <- X+1\n220 RETOUR";
+    let mut interpreter = Interpreter::new(TestHost);
+    let execution = interpreter.run(&parse(source).unwrap()).unwrap();
+    assert_eq!(execution.variables.get("x"), Some(&Value::Real(2.0)));
+}
+
+#[test]
+fn skp_preserves_local_default_and_explicit_character_set() {
+    let source = "10 X1 <- SKP('abc!', 1)\n20 X2 <- SKP('  abc', 1)\n30 X3 <- SKP('abc', 1)\n40 X4 <- SKP('', 1)\n50 X5 <- SKP('abc!', 2)\n60 X6 <- SKP('  abc', 1, ' ')\n70 X7 <- SKP('é🙂!', 1, 'é🙂')\n80 X8 <- SKP('abc', 1, '')";
+    let execution = Interpreter::new(TestHost)
+        .run(&parse(source).unwrap())
+        .unwrap();
+
+    for (name, position) in [
+        ("x1", 4.0),
+        ("x2", 1.0),
+        ("x3", 4.0),
+        ("x4", 1.0),
+        ("x5", 4.0),
+        ("x6", 3.0),
+        ("x7", 3.0),
+        ("x8", 1.0),
+    ] {
+        assert_eq!(execution.variables.get(name), Some(&Value::Real(position)));
+    }
+}

@@ -19,9 +19,12 @@ impl Host for CliHost<'_> {
     fn input(&mut self) -> Result<String, String> {
         self.flush_output()?;
         let mut line = String::new();
-        io::stdin()
+        let count = io::stdin()
             .read_line(&mut line)
             .map_err(|e| e.to_string())?;
+        if count == 0 {
+            return Err("fin de l'entrée".into());
+        }
         Ok(line.trim_end_matches(['\r', '\n']).to_owned())
     }
     fn output(&mut self, text: &str) -> Result<(), String> {
@@ -115,7 +118,10 @@ impl Host for CliHost<'_> {
     }
     fn delete_records(&mut self, file: &str, key: Option<f64>) -> Result<i64, String> {
         let Some(key) = key else {
-            return match std::fs::remove_file(file) {
+            // Only remove files that are valid record stores in the current directory.
+            read_records(file)?;
+            let path = storage_path(file)?;
+            return match std::fs::remove_file(path) {
                 Ok(()) => Ok(0),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(1),
                 Err(error) => Err(error.to_string()),
@@ -143,14 +149,44 @@ impl Host for CliHost<'_> {
     }
 }
 
+const RECORD_HEADER: &str = "# POTOO LSE records v1";
+
+fn storage_path(name: &str) -> Result<&Path, String> {
+    let path = Path::new(name);
+    if name.is_empty()
+        || name.contains(['/', '\\', ':'])
+        || !matches!(
+            path.components().collect::<Vec<_>>().as_slice(),
+            [std::path::Component::Normal(_)]
+        )
+    {
+        return Err("record storage requires a file name in the current directory".into());
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.file_type().is_file() => {
+            Err("record storage must be a regular file".into())
+        }
+        Ok(_) => Ok(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 fn read_records(path: &str) -> Result<Vec<(f64, StoredValue)>, String> {
+    let path = storage_path(path)?;
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error.to_string()),
     };
-    contents
-        .lines()
+    if contents.is_empty() {
+        return Err("invalid LSE record file".into());
+    }
+    let mut lines = contents.lines().peekable();
+    if lines.peek() == Some(&RECORD_HEADER) {
+        lines.next();
+    }
+    lines
         .map(|line| {
             let (key, value) = line
                 .split_once('\t')
@@ -166,7 +202,10 @@ fn read_records(path: &str) -> Result<Vec<(f64, StoredValue)>, String> {
 }
 
 fn write_records(path: &str, records: &[(f64, StoredValue)]) -> Result<(), String> {
-    let mut contents = String::new();
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    let path = storage_path(path)?;
+    let mut contents = format!("{RECORD_HEADER}\n");
     for (key, value) in records {
         contents.push_str(&format!(
             "{:016x}\t{}\n",
@@ -174,7 +213,28 @@ fn write_records(path: &str, records: &[(f64, StoredValue)]) -> Result<(), Strin
             encode_value(value)
         ));
     }
-    std::fs::write(Path::new(path), contents).map_err(|error| error.to_string())
+    let (temporary, mut file) = loop {
+        let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let temporary = format!(".potoo-lse-{}-{id}.tmp", std::process::id());
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(file) => break (temporary, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    };
+    let result = file
+        .write_all(contents.as_bytes())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    let result = result.and_then(|_| std::fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result.map_err(|error| error.to_string())
 }
 
 fn encode_value(value: &StoredValue) -> String {
