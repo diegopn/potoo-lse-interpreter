@@ -13,6 +13,7 @@ struct TestHost {
     events: Vec<(DebugLocation, Vec<(String, DebugValue)>)>,
     table_checks: Vec<(String, Vec<DebugValue>)>,
     records: std::collections::HashMap<(String, i64), StoredValue>,
+    statement_events: Option<Vec<(DebugLocation, Vec<usize>)>>,
 }
 
 impl Host for TestHost {
@@ -42,6 +43,21 @@ impl Host for TestHost {
     }
     fn debug_enabled(&self) -> bool {
         self.debug
+    }
+    fn debug_each_statement(&self) -> bool {
+        self.statement_events.is_some()
+    }
+    fn debug_statement(
+        &mut self,
+        location: &DebugLocation,
+        path: &[usize],
+        _: &DebugSnapshot,
+    ) -> DebugAction {
+        self.statement_events
+            .as_mut()
+            .unwrap()
+            .push((location.clone(), path.to_vec()));
+        DebugAction::Continue
     }
     fn debug_event(&mut self, location: &DebugLocation, snapshot: &DebugSnapshot) -> DebugAction {
         for (name, value) in snapshot.values() {
@@ -365,4 +381,52 @@ fn statement_callbacks_are_opt_in_and_cancel_before_effects() {
     assert_eq!(interpreter.host().paths, [vec![0], vec![1]]);
     assert!(interpreter.host().inner.output.is_empty());
     assert_eq!(interpreter.last_error_location().unwrap().label, 10);
+}
+
+#[test]
+fn statement_locations_follow_unicode_and_selected_branches() {
+    let source = "  10 X <- 1; AFFICHER 'é; ''x''', X\n20 SI .VRAI. ALORS DEBUT X <- 2; AFFICHER X; FIN\n30 SI .FAUX. ALORS X <- 3 SINON DEBUT X <- 4; AFFICHER X; FIN";
+    let program = parse(source).unwrap();
+    let mut interpreter = Interpreter::new(TestHost {
+        debug: true,
+        statement_events: Some(Vec::new()),
+        ..Default::default()
+    });
+    interpreter.run(&program).unwrap();
+    let events = interpreter.host().statement_events.as_ref().unwrap();
+    let lines = source.lines().collect::<Vec<_>>();
+    let column = |line: usize, text: &str| {
+        let line = lines[line - 1];
+        let byte = line.find(text).unwrap();
+        line[..byte].chars().count() + 1
+    };
+    let expected = [
+        (1, "X <- 1", vec![0]),
+        (1, "AFFICHER", vec![1]),
+        (2, "SI ", vec![0]),
+        (2, "DEBUT", vec![0, 0]),
+        (2, "X <- 2", vec![0, 0, 0]),
+        (2, "AFFICHER", vec![0, 0, 1]),
+        (3, "SI ", vec![0]),
+        (3, "DEBUT", vec![0, 0]),
+        (3, "X <- 4", vec![0, 0, 0]),
+        (3, "AFFICHER", vec![0, 0, 1]),
+    ];
+    assert_eq!(events.len(), expected.len());
+    for ((location, path), (line, text, expected_path)) in events.iter().zip(expected) {
+        assert_eq!(location.source_line, line);
+        assert_eq!(location.source_column, column(line, text), "{line}: {text}");
+        assert_eq!(*path, expected_path);
+    }
+}
+
+#[test]
+fn nested_runtime_errors_keep_the_failing_statement_column() {
+    let source = "10 X <- 1; SI .VRAI. ALORS X <- 1 / 0";
+    let program = parse(source).unwrap();
+    let mut interpreter = Interpreter::new(TestHost::default());
+    assert!(interpreter.run(&program).is_err());
+    let location = interpreter.last_error_location().unwrap();
+    let byte = source.rfind("X <-").unwrap();
+    assert_eq!(location.source_column, source[..byte].chars().count() + 1);
 }

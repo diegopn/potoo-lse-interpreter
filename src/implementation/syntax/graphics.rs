@@ -1,4 +1,5 @@
 use super::*;
+use crate::catalog::keyword as kw;
 
 pub(super) fn parse_graphic_command(
     source: &str,
@@ -8,13 +9,13 @@ pub(super) fn parse_graphic_command(
         return Ok(None);
     };
     let expected = match name.to_ascii_uppercase().as_str() {
-        "TRACE" => 1,
-        "INSERER" => 2,
-        "CADRER" => 5,
-        "TRANSFERER" => 2,
-        "MARGER" => 5,
-        "ALLUMER" | "ETEINDRE" | "NETTOYER" => 1,
-        "CIBLE" => 2,
+        kw::TRACE => 1,
+        kw::INSERER => 2,
+        kw::CADRER => 5,
+        kw::TRANSFERER => 2,
+        kw::MARGER => 5,
+        kw::ALLUMER | kw::ETEINDRE | kw::NETTOYER => 1,
+        kw::CIBLE => 2,
         _ => return Ok(None),
     };
     let parts = split_commas(rest.trim());
@@ -24,7 +25,7 @@ pub(super) fn parse_graphic_command(
             message: format!("{name} attend {expected} paramètre(s)"),
         }]);
     }
-    if name.eq_ignore_ascii_case("CIBLE") {
+    if name.eq_ignore_ascii_case(kw::CIBLE) {
         let identifiers = parts
             .into_iter()
             .map(str::trim)

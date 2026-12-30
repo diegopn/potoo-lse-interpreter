@@ -17,6 +17,8 @@ pub struct DebugLocation {
     pub source: DebugSource,
     /// One-based physical line in the corresponding source text.
     pub source_line: usize,
+    /// One-based Unicode character column of the executing statement.
+    pub source_column: usize,
     pub label: i64,
     pub procedure: Option<String>,
 }
@@ -116,6 +118,10 @@ impl<H: Host> Interpreter<H> {
                 .and_then(|p| p.external_source.clone())
                 .map_or(DebugSource::Main, DebugSource::External),
             source_line: line.source_line,
+            source_column: match line.statements.first() {
+                Some(Stmt::Located(column, _)) => *column,
+                _ => 1,
+            },
             label: line.label,
             procedure: procedure.map(|p| p.name.clone()),
         }

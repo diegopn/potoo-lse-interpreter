@@ -1,13 +1,17 @@
 use super::*;
+use crate::catalog::keyword as kw;
 
 impl<H: Host> Interpreter<H> {
     pub(super) fn call(&mut self, name: &str, args: &[Expr]) -> Result<Value, RuntimeError> {
         let key = name.to_ascii_uppercase();
-        if matches!(key.as_str(), "TEM" | "TZL" | "NIV" | "TYP" | "IND") {
+        if matches!(
+            key.as_str(),
+            kw::TEM | kw::TZL | kw::NIV | kw::TYP | kw::IND
+        ) {
             let expected = match key.as_str() {
-                "TEM" | "TZL" | "NIV" => &[0_usize][..],
-                "TYP" => &[1][..],
-                "IND" => &[1, 2][..],
+                kw::TEM | kw::TZL | kw::NIV => &[0_usize][..],
+                kw::TYP => &[1][..],
+                kw::IND => &[1, 2][..],
                 _ => unreachable!(),
             };
             if !expected.contains(&args.len()) {
@@ -16,15 +20,15 @@ impl<H: Host> Interpreter<H> {
                     args.len()
                 )));
             }
-            if key == "TYP" && !matches!(args.first(), Some(Expr::Variable(_))) {
+            if key == kw::TYP && !matches!(args.first(), Some(Expr::Variable(_))) {
                 return Err(fail("TYP attend un identificateur"));
             }
-            if key == "IND" && !matches!(args.first(), Some(Expr::Variable(_))) {
+            if key == kw::IND && !matches!(args.first(), Some(Expr::Variable(_))) {
                 return Err(fail("IND attend un identificateur en premier paramètre"));
             }
             let mut arguments = Vec::with_capacity(args.len());
             for (index, expression) in args.iter().enumerate() {
-                if index == 0 && matches!(key.as_str(), "TYP" | "IND") {
+                if index == 0 && matches!(key.as_str(), kw::TYP | kw::IND) {
                     if let Expr::Variable(identifier) = expression {
                         arguments.push(SystemArgument::Identifier(identifier.clone()));
                         continue;
@@ -46,7 +50,7 @@ impl<H: Host> Interpreter<H> {
             return Ok(Value::Real(value));
         }
         match key.as_str() {
-            "ALE" => {
+            kw::ALE => {
                 if args.len() != 1 || as_real(self.eval(&args[0])?)? != 1.0 {
                     return Err(fail("ALE(1) est la seule forme documentée"));
                 }
@@ -58,30 +62,43 @@ impl<H: Host> Interpreter<H> {
                 }
                 Ok(Value::Real(n))
             }
-            "VEC" | "VEQ" | "VEX" | "VEY" | "MTF" | "REF" | "ROT" | "TRN" | "SMX" | "SMY"
-            | "SMO" | "AFX" | "AFY" | "MAT" | "HOM" => self.graphics_function(&key, args),
-            "DAT" => {
+            kw::VEC
+            | kw::VEQ
+            | kw::VEX
+            | kw::VEY
+            | kw::MTF
+            | kw::REF
+            | kw::ROT
+            | kw::TRN
+            | kw::SMX
+            | kw::SMY
+            | kw::SMO
+            | kw::AFX
+            | kw::AFY
+            | kw::MAT
+            | kw::HOM => self.graphics_function(&key, args),
+            kw::DAT => {
                 if !args.is_empty() {
                     return Err(fail("DAT n'accepte aucun argument"));
                 }
                 Ok(Value::Text(self.host.date_time().map_err(fail)?))
             }
-            "ICH" => {
+            kw::ICH => {
                 self.arity(name, args, 1)?;
                 let text = as_text(self.eval(&args[0])?)?;
                 Ok(Value::Text(text.chars().rev().collect()))
             }
-            "TMA" | "TMI" => {
+            kw::TMA | kw::TMI => {
                 self.arity(name, args, 1)?;
                 let text = as_text(self.eval(&args[0])?)?;
-                let converted = if key == "TMA" {
+                let converted = if key == kw::TMA {
                     text.to_uppercase()
                 } else {
                     text.to_lowercase()
                 };
                 Ok(Value::Text(converted))
             }
-            "REP" => {
+            kw::REP => {
                 self.arity(name, args, 2)?;
                 let text = as_text(self.eval(&args[0])?)?;
                 let count = as_integer(self.eval(&args[1])?)?;
@@ -104,24 +121,32 @@ impl<H: Host> Interpreter<H> {
                 }
                 Ok(Value::Text(result))
             }
-            "RAC" | "ABS" | "ENT" | "SIN" | "COS" | "TAN" | "EXP" | "LGN" | "ATG" => {
+            kw::RAC
+            | kw::ABS
+            | kw::ENT
+            | kw::SIN
+            | kw::COS
+            | kw::TAN
+            | kw::EXP
+            | kw::LGN
+            | kw::ATG => {
                 self.arity(name, args, 1)?;
                 let input = as_real(self.eval(&args[0])?)?;
                 if !input.is_finite() {
                     return Err(fail("l'argument numérique doit être fini"));
                 }
                 let value = match key.as_str() {
-                    "RAC" if input >= 0.0 => input.sqrt(),
-                    "RAC" => return Err(fail("RAC attend un argument positif ou nul")),
-                    "ABS" => input.abs(),
-                    "ENT" => input.floor(),
-                    "SIN" => input.sin(),
-                    "COS" => input.cos(),
-                    "TAN" => input.tan(),
-                    "EXP" => input.exp(),
-                    "LGN" if input > 0.0 => input.ln(),
-                    "LGN" => return Err(fail("LGN attend un argument strictement positif")),
-                    "ATG" => input.atan(),
+                    kw::RAC if input >= 0.0 => input.sqrt(),
+                    kw::RAC => return Err(fail("RAC attend un argument positif ou nul")),
+                    kw::ABS => input.abs(),
+                    kw::ENT => input.floor(),
+                    kw::SIN => input.sin(),
+                    kw::COS => input.cos(),
+                    kw::TAN => input.tan(),
+                    kw::EXP => input.exp(),
+                    kw::LGN if input > 0.0 => input.ln(),
+                    kw::LGN => return Err(fail("LGN attend un argument strictement positif")),
+                    kw::ATG => input.atan(),
                     _ => unreachable!(),
                 };
                 if !value.is_finite() {
@@ -129,11 +154,11 @@ impl<H: Host> Interpreter<H> {
                 }
                 Ok(Value::Real(value))
             }
-            "CCA" => {
+            kw::CCA => {
                 self.arity(name, args, 1)?;
                 Ok(Value::Text(as_real(self.eval(&args[0])?)?.to_string()))
             }
-            "EQC" => {
+            kw::EQC => {
                 self.arity(name, args, 1)?;
                 let n = as_integer(self.eval(&args[0])?)?;
                 if !(0..128).contains(&n) {
@@ -141,26 +166,26 @@ impl<H: Host> Interpreter<H> {
                 }
                 Ok(Value::Text(char::from_u32(n as u32).unwrap().to_string()))
             }
-            "LGR" => {
+            kw::LGR => {
                 self.arity(name, args, 1)?;
                 Ok(Value::Real(
                     as_text(self.eval(&args[0])?)?.chars().count() as f64
                 ))
             }
-            "POS" => {
+            kw::POS => {
                 self.arity(name, args, 3)?;
                 let text = as_text(self.eval(&args[0])?)?;
                 let start = as_index(self.eval(&args[1])?)?;
                 let needle = as_text(self.eval(&args[2])?)?;
                 Ok(Value::Real(find_text_position(&text, &needle, start) as f64))
             }
-            "RCC" => self.compare_text(args),
-            "SCH" => self.substring_function(args),
-            "MCH" => self.modify_text(args),
-            "PTR" => self.pointer_function(args),
-            "GRL" => self.letters_function(args),
-            "CNB" => self.numeric_conversion(args),
-            "EQN" => {
+            kw::RCC => self.compare_text(args),
+            kw::SCH => self.substring_function(args),
+            kw::MCH => self.modify_text(args),
+            kw::PTR => self.pointer_function(args),
+            kw::GRL => self.letters_function(args),
+            kw::CNB => self.numeric_conversion(args),
+            kw::EQN => {
                 if !(1..=2).contains(&args.len()) {
                     return Err(fail("EQN attend une chaîne et une position optionnelle"));
                 }
@@ -176,7 +201,7 @@ impl<H: Host> Interpreter<H> {
                     .ok_or_else(|| fail("position EQN hors limites"))?;
                 Ok(Value::Real(c as u32 as f64))
             }
-            "SKP" => self.skip_function(args),
+            kw::SKP => self.skip_function(args),
             _ => Err(fail(&format!(
                 "fonction LSE `{name}` sans règle documentée"
             ))),
@@ -274,7 +299,7 @@ impl<H: Host> Interpreter<H> {
         Ok(Value::Real((end + 1) as f64))
     }
     pub(super) fn modify_text(&mut self, args: &[Expr]) -> Result<Value, RuntimeError> {
-        self.arity("MCH", args, 4)?;
+        self.arity(kw::MCH, args, 4)?;
         let source = as_text(self.eval(&args[0])?)?;
         let start = as_index(self.eval(&args[1])?)?;
         let criterion = self.eval(&args[2])?;

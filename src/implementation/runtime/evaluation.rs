@@ -91,7 +91,7 @@ impl<H: Host> Interpreter<H> {
                 let index = as_integer(self.eval(expression)?)?;
                 usize::try_from(index)
                     .ok()
-                    .filter(|index| *index > 0)
+                    .filter(|index| *index >= crate::ARRAY_LOWER_BOUND as usize)
                     .ok_or_else(|| fail("les indices de tableau commencent à 1"))
             })
             .collect()

@@ -318,6 +318,7 @@ pub(super) enum ValueFormat {
 
 #[derive(Clone, Debug)]
 pub(super) enum Stmt {
+    Located(usize, Box<Stmt>),
     Declaration(VariableKind, Vec<String>),
     GraphicDeclaration(GraphicType, Vec<String>),
     Motif(Expr, Expr),

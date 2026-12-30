@@ -1,6 +1,7 @@
 use super::*;
+use crate::catalog::keyword as kw;
 
-pub(super) fn parse_statement(
+pub(in crate::implementation) fn parse_statement(
     source: &str,
     line: usize,
     strings: &mut HashSet<String>,
@@ -8,15 +9,48 @@ pub(super) fn parse_statement(
     graphics: &mut HashMap<String, GraphicType>,
     arrays: &mut HashMap<String, VariableKind>,
 ) -> Result<Stmt, Vec<Diagnostic>> {
+    parse_statement_inner(source, line, None, strings, booleans, graphics, arrays)
+}
+
+pub(in crate::implementation) fn parse_located_statement(
+    source: &str,
+    line: usize,
+    column: usize,
+    strings: &mut HashSet<String>,
+    booleans: &mut HashSet<String>,
+    graphics: &mut HashMap<String, GraphicType>,
+    arrays: &mut HashMap<String, VariableKind>,
+) -> Result<Stmt, Vec<Diagnostic>> {
+    parse_statement_inner(
+        source,
+        line,
+        Some(column),
+        strings,
+        booleans,
+        graphics,
+        arrays,
+    )
+    .map(|statement| Stmt::Located(column, Box::new(statement)))
+}
+
+fn parse_statement_inner(
+    source: &str,
+    line: usize,
+    column: Option<usize>,
+    strings: &mut HashSet<String>,
+    booleans: &mut HashSet<String>,
+    graphics: &mut HashMap<String, GraphicType>,
+    arrays: &mut HashMap<String, VariableKind>,
+) -> Result<Stmt, Vec<Diagnostic>> {
     let upper = source.to_ascii_uppercase();
-    if upper == "TERMINER" {
+    if upper == kw::TERMINER {
         return Ok(Stmt::Terminate);
     }
-    if upper == "RETOUR" {
+    if upper == kw::RETOUR {
         return Ok(Stmt::Return(None));
     }
-    if upper.starts_with("RESULTAT ") {
-        let expression = ExprParser::parse(source["RESULTAT".len()..].trim(), line)
+    if upper.starts_with(kw::trailing::RESULTAT) {
+        let expression = ExprParser::parse(source[kw::RESULTAT.len()..].trim(), line)
             .map_err(|error| vec![error])?;
         return Ok(Stmt::Return(Some(expression)));
     }
@@ -25,9 +59,15 @@ pub(super) fn parse_statement(
     )? {
         return Ok(statement);
     }
-    if let Some(statement) =
-        parse_control_flow_statement(source, &upper, line, strings, booleans, graphics, arrays)?
-    {
+    if let Some(statement) = parse_control_flow_statement(
+        source,
+        &upper,
+        (line, column),
+        strings,
+        booleans,
+        graphics,
+        arrays,
+    )? {
         return Ok(statement);
     }
     if let Some(statement) = parse_graphics_statement(source, &upper, line)? {
@@ -36,7 +76,7 @@ pub(super) fn parse_statement(
     if let Some(statement) = parse_storage_statement(source, &upper, line)? {
         return Ok(statement);
     }
-    if upper.starts_with("LIRE ") {
+    if upper.starts_with(kw::trailing::LIRE) {
         let mut rest = source[5..].trim();
         let prompt = if rest.starts_with('[') {
             let Some(end) = find_format_end(rest) else {
@@ -75,7 +115,7 @@ pub(super) fn parse_statement(
             prompt,
         });
     }
-    if upper.starts_with("AFFICHER") {
+    if upper.starts_with(kw::AFFICHER) {
         return parse_display(source, line);
     }
     if let Some((pos, operator_len)) = assignment_position(source) {
@@ -133,11 +173,11 @@ fn parse_declaration_or_array_statement(
     graphics: &mut HashMap<String, GraphicType>,
     arrays: &mut HashMap<String, VariableKind>,
 ) -> Result<Option<Stmt>, Vec<Diagnostic>> {
-    if upper.starts_with("TABLEAU ") {
+    if upper.starts_with(kw::trailing::TABLEAU) {
         return parse_array_declaration(source, line, strings, booleans, graphics, arrays)
             .map(Some);
     }
-    if upper.starts_with("CHAINE ") {
+    if upper.starts_with(kw::trailing::CHAINE) {
         let mut declared = Vec::new();
         for name in split_commas(&source[7..]) {
             let name = name.trim();
@@ -162,7 +202,7 @@ fn parse_declaration_or_array_statement(
         }
         return Ok(Some(Stmt::Declaration(VariableKind::Text, declared)));
     }
-    if upper.starts_with("BOOLEEN ") {
+    if upper.starts_with(kw::trailing::BOOLEEN) {
         let mut declared = Vec::new();
         for name in split_commas(&source[8..]) {
             let name = name.trim();
@@ -187,16 +227,16 @@ fn parse_declaration_or_array_statement(
         }
         return Ok(Some(Stmt::Declaration(VariableKind::Boolean, declared)));
     }
-    if upper.starts_with("FORME ") || upper.starts_with("PAGE ") {
-        let kind = if upper.starts_with("FORME ") {
+    if upper.starts_with(kw::trailing::FORME) || upper.starts_with(kw::trailing::PAGE) {
+        let kind = if upper.starts_with(kw::trailing::FORME) {
             GraphicType::Form
         } else {
             GraphicType::Page
         };
         let length = if kind == GraphicType::Form {
-            "FORME".len()
+            kw::FORME.len()
         } else {
-            "PAGE".len()
+            kw::PAGE.len()
         };
         let mut declared = Vec::new();
         for name in split_commas(source[length..].trim()) {
@@ -227,30 +267,31 @@ fn parse_declaration_or_array_statement(
 fn parse_control_flow_statement(
     source: &str,
     upper: &str,
-    line: usize,
+    location: (usize, Option<usize>),
     strings: &mut HashSet<String>,
     booleans: &mut HashSet<String>,
     graphics: &mut HashMap<String, GraphicType>,
     arrays: &mut HashMap<String, VariableKind>,
 ) -> Result<Option<Stmt>, Vec<Diagnostic>> {
-    let starts_block = upper.get(..5).is_some_and(|word| word == "DEBUT")
+    let (line, _) = location;
+    let starts_block = upper.get(..5).is_some_and(|word| word == kw::DEBUT)
         && upper
             .as_bytes()
             .get(5)
             .is_none_or(|byte| byte.is_ascii_whitespace() || *byte == b';');
     if starts_block {
-        let inner_start = "DEBUT".len();
+        let inner_start = kw::DEBUT.len();
         let Some(end) = matching_block_end(source, inner_start) else {
             return Err(vec![Diagnostic {
                 span: Span { line, column: 1 },
                 message: "FIN attendu pour fermer DEBUT".into(),
             }]);
         };
-        if !source[end + "FIN".len()..].trim().is_empty() {
+        if !source[end + kw::FIN.len()..].trim().is_empty() {
             return Err(vec![Diagnostic {
                 span: Span {
                     line,
-                    column: end + "FIN".len() + 1,
+                    column: end + kw::FIN.len() + 1,
                 },
                 message: "texte inattendu après FIN".into(),
             }]);
@@ -260,9 +301,10 @@ fn parse_control_flow_statement(
             if part.trim().is_empty() {
                 continue;
             }
-            statements.push(parse_statement(
+            statements.push(parse_child_statement(
+                source,
                 part.trim(),
-                line,
+                location,
                 strings,
                 booleans,
                 graphics,
@@ -271,8 +313,8 @@ fn parse_control_flow_statement(
         }
         return Ok(Some(Stmt::Block(statements)));
     }
-    if upper.starts_with("SI ") {
-        let Some(pos) = upper.find(" ALORS ") else {
+    if upper.starts_with(kw::trailing::SI) {
+        let Some(pos) = upper.find(kw::surrounded::ALORS) else {
             return Err(vec![Diagnostic {
                 span: Span { line, column: 1 },
                 message: "ALORS attendu dans SI".into(),
@@ -286,13 +328,22 @@ fn parse_control_flow_statement(
             (tail, "")
         };
         let cond = ExprParser::parse(condition, line).map_err(|e| vec![e])?;
-        let yes_stmt = parse_statement(yes.trim(), line, strings, booleans, graphics, arrays)?;
+        let yes_stmt = parse_child_statement(
+            source,
+            yes.trim(),
+            location,
+            strings,
+            booleans,
+            graphics,
+            arrays,
+        )?;
         let no_stmt = if no.trim().is_empty() {
             Vec::new()
         } else {
-            vec![parse_statement(
+            vec![parse_child_statement(
+                source,
                 no.trim(),
-                line,
+                location,
                 strings,
                 booleans,
                 graphics,
@@ -301,7 +352,7 @@ fn parse_control_flow_statement(
         };
         return Ok(Some(Stmt::If(cond, vec![yes_stmt], no_stmt)));
     }
-    if upper.starts_with("ALLER EN ") {
+    if upper.starts_with(kw::trailing::ALLER_EN) {
         let label = source[9..].trim().parse().map_err(|_| {
             vec![Diagnostic {
                 span: Span { line, column: 10 },
@@ -316,13 +367,13 @@ fn parse_control_flow_statement(
         }
         return Ok(Some(Stmt::Jump(label)));
     }
-    if upper.starts_with("FAIRE ") {
+    if upper.starts_with(kw::trailing::FAIRE) {
         return parse_for_statement(source, line).map(Some);
     }
-    if upper == "PAUSE" {
+    if upper == kw::PAUSE {
         return Ok(Some(Stmt::Pause));
     }
-    if upper.starts_with("LIBERER ") {
+    if upper.starts_with(kw::trailing::LIBERER) {
         let names = split_commas(&source[8..])
             .into_iter()
             .map(str::trim)
@@ -340,13 +391,33 @@ fn parse_control_flow_statement(
     Ok(None)
 }
 
+fn parse_child_statement(
+    parent: &str,
+    child: &str,
+    location: (usize, Option<usize>),
+    strings: &mut HashSet<String>,
+    booleans: &mut HashSet<String>,
+    graphics: &mut HashMap<String, GraphicType>,
+    arrays: &mut HashMap<String, VariableKind>,
+) -> Result<Stmt, Vec<Diagnostic>> {
+    let (line, column) = location;
+    if let Some(column) = column {
+        // The child is a slice of the parent source, including for nested blocks.
+        let offset = child.as_ptr() as usize - parent.as_ptr() as usize;
+        let column = column + parent[..offset].chars().count();
+        parse_located_statement(child, line, column, strings, booleans, graphics, arrays)
+    } else {
+        parse_statement(child, line, strings, booleans, graphics, arrays)
+    }
+}
+
 fn parse_graphics_statement(
     source: &str,
     upper: &str,
     line: usize,
 ) -> Result<Option<Stmt>, Vec<Diagnostic>> {
-    if upper.starts_with("MOTIF ") {
-        let rest = source["MOTIF".len()..].trim();
+    if upper.starts_with(kw::trailing::MOTIF) {
+        let rest = source[kw::MOTIF.len()..].trim();
         let Some((code, form)) = rest.split_once('=') else {
             return Err(vec![Diagnostic {
                 span: Span { line, column: 1 },
@@ -368,12 +439,12 @@ fn parse_storage_statement(
     upper: &str,
     line: usize,
 ) -> Result<Option<Stmt>, Vec<Diagnostic>> {
-    if upper.starts_with("GARER ") || upper.starts_with("CHARGER ") {
-        let is_store = upper.starts_with("GARER ");
+    if upper.starts_with(kw::trailing::GARER) || upper.starts_with(kw::trailing::CHARGER) {
+        let is_store = upper.starts_with(kw::trailing::GARER);
         let keyword_length = if is_store {
-            "GARER".len()
+            kw::GARER.len()
         } else {
-            "CHARGER".len()
+            kw::CHARGER.len()
         };
         let arguments = split_commas(source[keyword_length..].trim());
         if !(3..=4).contains(&arguments.len()) {
@@ -381,7 +452,7 @@ fn parse_storage_statement(
                 span: Span { line, column: 1 },
                 message: format!(
                     "{} attend un objet, une clé, un fichier et un statut numérique optionnel",
-                    if is_store { "GARER" } else { "CHARGER" }
+                    if is_store { kw::GARER } else { kw::CHARGER }
                 ),
             }]);
         }
@@ -422,8 +493,8 @@ fn parse_storage_statement(
             }
         }));
     }
-    if upper.starts_with("SUPPRIMER ") {
-        let arguments = split_commas(source["SUPPRIMER".len()..].trim());
+    if upper.starts_with(kw::trailing::SUPPRIMER) {
+        let arguments = split_commas(source[kw::SUPPRIMER.len()..].trim());
         if !(1..=2).contains(&arguments.len()) {
             return Err(vec![Diagnostic {
                 span: Span { line, column: 1 },
@@ -439,8 +510,8 @@ fn parse_storage_statement(
             .map_err(|error| vec![error])?;
         return Ok(Some(Stmt::DeleteRecords { file, key }));
     }
-    if upper.starts_with("EXECUTER ") {
-        let arguments = split_commas(source["EXECUTER".len()..].trim());
+    if upper.starts_with(kw::trailing::EXECUTER) {
+        let arguments = split_commas(source[kw::EXECUTER.len()..].trim());
         if !(2..=3).contains(&arguments.len()) {
             return Err(vec![Diagnostic {
                 span: Span { line, column: 1 },
@@ -498,7 +569,7 @@ fn find_outer_sinon(source: &str) -> Option<usize> {
         if depth == 0 && (i == 0 || bytes[i - 1].is_ascii_whitespace()) {
             let rest = &source[i..];
             if rest.len() >= 2
-                && rest[..2].eq_ignore_ascii_case("SI")
+                && rest[..2].eq_ignore_ascii_case(kw::SI)
                 && rest.as_bytes().get(2).is_some_and(u8::is_ascii_whitespace)
             {
                 nested_if += 1;
@@ -506,7 +577,7 @@ fn find_outer_sinon(source: &str) -> Option<usize> {
                 continue;
             }
             if rest.len() >= 5
-                && rest[..5].eq_ignore_ascii_case("SINON")
+                && rest[..5].eq_ignore_ascii_case(kw::SINON)
                 && rest.as_bytes().get(5).is_none_or(u8::is_ascii_whitespace)
             {
                 if nested_if == 0 {
@@ -521,7 +592,7 @@ fn find_outer_sinon(source: &str) -> Option<usize> {
     }
     None
 }
-fn strip_outer_parentheses(source: &str) -> &str {
+pub(in crate::implementation) fn strip_outer_parentheses(source: &str) -> &str {
     let trimmed = source.trim();
     if !trimmed.starts_with('(') || !trimmed.ends_with(')') {
         return trimmed;
@@ -557,14 +628,14 @@ fn strip_outer_parentheses(source: &str) -> &str {
         trimmed
     }
 }
-pub(super) fn assignment_position(source: &str) -> Option<(usize, usize)> {
+pub(in crate::implementation) fn assignment_position(source: &str) -> Option<(usize, usize)> {
     let (mut depth, mut quote) = (0_i32, false);
     for (i, c) in source.char_indices() {
         if c == '\'' {
             quote = !quote;
         } else if !quote {
-            if depth == 0 && c == '←' {
-                return Some((i, c.len_utf8()));
+            if depth == 0 && source[i..].starts_with(crate::ASSIGNMENT_OPERATOR) {
+                return Some((i, crate::ASSIGNMENT_OPERATOR.len()));
             }
             if depth == 0 && c == '<' && source[i..].starts_with("<-") {
                 return Some((i, 2));

@@ -1,7 +1,8 @@
 use super::*;
+use crate::catalog::keyword as kw;
 
 pub(super) fn parse_for_statement(source: &str, line: usize) -> Result<Stmt, Vec<Diagnostic>> {
-    let rest = source["FAIRE ".len()..].trim();
+    let rest = source[kw::trailing::FAIRE.len()..].trim();
     let Some((target, header)) = rest.split_once(char::is_whitespace) else {
         return Err(vec![Diagnostic {
             span: Span { line, column: 1 },
@@ -21,13 +22,13 @@ pub(super) fn parse_for_statement(source: &str, line: usize) -> Result<Stmt, Vec
         }]);
     }
     let header = header.trim();
-    if !header.to_ascii_uppercase().starts_with("POUR ") {
+    if !header.to_ascii_uppercase().starts_with(kw::trailing::POUR) {
         return Err(vec![Diagnostic {
             span: Span { line, column: 1 },
             message: "POUR attendu dans l'instruction FAIRE".into(),
         }]);
     }
-    let header = header["POUR ".len()..].trim();
+    let header = header[kw::trailing::POUR.len()..].trim();
     let Some(arrow) = for_assignment_position(header) else {
         return Err(vec![Diagnostic {
             span: Span { line, column: 1 },
@@ -50,10 +51,10 @@ pub(super) fn parse_for_statement(source: &str, line: usize) -> Result<Stmt, Vec
     }
     .trim();
     let upper_after = after_assignment.to_ascii_uppercase();
-    let pas_at = upper_after.find(" PAS ");
+    let pas_at = upper_after.find(kw::surrounded::PAS);
     let (start_text, step_expression, clause_source, clause_is_until) =
         if let Some(step_at) = pas_at {
-            let clause = &after_assignment[step_at + " PAS ".len()..];
+            let clause = &after_assignment[step_at + kw::surrounded::PAS.len()..];
             let (clause_at, clause_len, is_until) = find_loop_clause(clause).ok_or_else(|| {
                 vec![Diagnostic {
                     span: Span { line, column: 1 },
@@ -106,11 +107,11 @@ pub(super) fn parse_for_statement(source: &str, line: usize) -> Result<Stmt, Vec
 fn find_loop_clause(source: &str) -> Option<(usize, usize, bool)> {
     let upper = source.to_ascii_uppercase();
     let until = upper
-        .find(" JUSQUA ")
-        .map(|index| (index, " JUSQUA ".len(), true));
+        .find(kw::surrounded::JUSQUA)
+        .map(|index| (index, kw::surrounded::JUSQUA.len(), true));
     let while_clause = upper
-        .find(" TANT QUE ")
-        .map(|index| (index, " TANT QUE ".len(), false));
+        .find(kw::surrounded::TANT_QUE)
+        .map(|index| (index, kw::surrounded::TANT_QUE.len(), false));
     match (until, while_clause) {
         (Some(until), Some(while_clause)) => Some(if until.0 <= while_clause.0 {
             until

@@ -69,6 +69,10 @@ live references during the callback with one-based indices. The host controls
 pausing and stepping by deciding when to return from the callback. Blocking
 host services remain responsible for their own cancellation.
 
+## DIJ availability
+
+Keep `DIJ` unavailable until a reliable historical source confirms its semantics. The 1982 index lists it as a binary Boolean operator and points to page 158 of *L.S.E. pour tous*. Do not infer exclusive OR from the name alone. Explain the limitation in diagnostics and the application manual.
+
 ## Diagnostics and failure behavior
 
 - Syntax and analysis errors should identify the relevant source span or location where the current model supports it.
@@ -101,3 +105,9 @@ Use unit tests for local helpers and integration tests for language-visible beha
 - Keep parser, analyzer, runtime and CLI responsibilities distinct.
 - Keep the crate independently buildable with its declared dependencies; do not add a dependency for work already handled by the standard library without measured need.
 - Keep resource-heavy or nondeterministic host effects behind explicit interfaces and keep tests deterministic.
+
+## Signed operands after binary operators
+
+Potoo requires parentheses around a unary sign immediately following a binary expression operator. For example, use `3 + (-2)` in place of `3 + -2`. A sign at the start of an expression, including an assignment value or a function argument, remains valid where the language supports it. Languages without expression grouping can use a separate variable for the signed value.
+
+This is a Potoo policy where the original reference permits the unparenthesized form. Each interpreter owns its validation and diagnostic.

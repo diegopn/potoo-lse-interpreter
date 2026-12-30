@@ -1,4 +1,5 @@
 use super::*;
+use crate::catalog::keyword as kw;
 
 impl<H: Host> Interpreter<H> {
     pub(super) fn execute_lines(
@@ -89,28 +90,36 @@ impl<H: Host> Interpreter<H> {
         source_line: &ProgramLine,
         path: &[usize],
     ) -> Result<Flow, RuntimeError> {
+        let (column, stmt) = match stmt {
+            Stmt::Located(column, inner) => (*column, inner.as_ref()),
+            _ => (1, stmt),
+        };
         if self.host.should_stop() {
             self.stopped = true;
             if self.last_error_location.is_none() {
-                self.last_error_location = Some(self.location(source_line));
+                let mut location = self.location(source_line);
+                location.source_column = column;
+                self.last_error_location = Some(location);
             }
             return Err(fail("exécution interrompue"));
         }
         if self.host.debug_enabled() && self.host.debug_each_statement() {
-            let location = self.location(source_line);
+            let mut location = self.location(source_line);
+            location.source_column = column;
             let snapshot = self.debug_snapshot();
             if self.host.debug_statement(&location, path, &snapshot) == DebugAction::Stop
                 || self.host.should_stop()
             {
                 self.stopped = true;
                 if self.last_error_location.is_none() {
-                    self.last_error_location = Some(self.location(source_line));
+                    self.last_error_location = Some(location);
                 }
                 return Err(fail("exécution interrompue"));
             }
         }
         let line = source_line.label;
-        match stmt {
+        let result = match stmt {
+            Stmt::Located(..) => unreachable!("statement location was unwrapped"),
             Stmt::Declaration(..) | Stmt::GraphicDeclaration(..) | Stmt::ArrayDeclaration(..) => {
                 self.execute_declaration(stmt, line)
             }
@@ -130,7 +139,13 @@ impl<H: Host> Interpreter<H> {
             | Stmt::ExecuteProgram { .. }
             | Stmt::DeleteRecords { .. } => self.execute_external(stmt, line),
             Stmt::Read { .. } | Stmt::Display { .. } | Stmt::Pause => self.execute_io(stmt, line),
+        };
+        if result.is_err() && self.last_error_location.is_none() {
+            let mut location = self.location(source_line);
+            location.source_column = column;
+            self.last_error_location = Some(location);
         }
+        result
     }
 
     fn execute_declaration(&mut self, stmt: &Stmt, _line: i64) -> Result<Flow, RuntimeError> {
@@ -256,32 +271,32 @@ impl<H: Host> Interpreter<H> {
             Stmt::GraphicCommand(name, expressions) => {
                 let arguments = self.graphics_arguments(expressions)?;
                 match name.as_str() {
-                    "TRACE" => {
+                    kw::TRACE => {
                         require_graphic_text(&arguments, 0, name)?;
                     }
-                    "INSERER" => {
+                    kw::INSERER => {
                         require_graphic_object(&arguments, 0, GraphicType::Page, name)?;
                         require_graphic_object(&arguments, 1, GraphicType::Form, name)?;
                     }
-                    "CADRER" => {
+                    kw::CADRER => {
                         require_graphic_object(&arguments, 0, GraphicType::Page, name)?;
                         for index in 1..5 {
                             require_graphic_number(&arguments, index, name)?;
                         }
                     }
-                    "TRANSFERER" => {
+                    kw::TRANSFERER => {
                         require_graphic_object(&arguments, 0, GraphicType::Page, name)?;
                         require_graphic_number(&arguments, 1, name)?;
                     }
-                    "MARGER" => {
+                    kw::MARGER => {
                         for index in 0..5 {
                             require_graphic_number(&arguments, index, name)?;
                         }
                     }
-                    "ALLUMER" | "ETEINDRE" | "NETTOYER" => {
+                    kw::ALLUMER | kw::ETEINDRE | kw::NETTOYER => {
                         require_graphic_number(&arguments, 0, name)?;
                     }
-                    "CIBLE" => {}
+                    kw::CIBLE => {}
                     _ => return Err(fail(format!("commande graphique `{name}` inconnue"))),
                 }
                 self.host.graphics_command(name, &arguments).map_err(fail)?;
