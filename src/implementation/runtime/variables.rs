@@ -1,11 +1,22 @@
 use super::*;
 
+fn with_variable_key<T>(name: &str, use_key: impl FnOnce(&str) -> T) -> T {
+    let mut buffer = [0u8; 64];
+    if name.len() <= buffer.len() {
+        let bytes = &mut buffer[..name.len()];
+        bytes.copy_from_slice(name.as_bytes());
+        bytes.make_ascii_lowercase();
+        use_key(std::str::from_utf8(bytes).expect("ASCII case conversion preserves UTF-8"))
+    } else {
+        use_key(&name.to_ascii_lowercase())
+    }
+}
+
 impl<H: Host> Interpreter<H> {
-    pub(super) fn local_frame_index(&self, name: &str) -> Option<usize> {
-        let key = name.to_ascii_lowercase();
+    pub(super) fn local_frame_index(&self, key: &str) -> Option<usize> {
         self.frames
             .last()
-            .filter(|frame| frame.procedure.locals.contains(&key))
+            .filter(|frame| frame.procedure.locals.contains(key))
             .map(|_| self.frames.len() - 1)
     }
     pub(super) fn location_for_name(&self, name: &str) -> VariableLocation {
@@ -32,7 +43,18 @@ impl<H: Host> Interpreter<H> {
         }
     }
     pub(super) fn get_variable(&self, name: &str) -> Option<Value> {
-        self.read_location(&self.location_for_name(name))
+        with_variable_key(name, |key| {
+            if let Some(index) = self.local_frame_index(key) {
+                let frame = &self.frames[index];
+                if let Some(alias) = frame.aliases.get(key) {
+                    self.read_location(alias)
+                } else {
+                    frame.values.get(key).cloned()
+                }
+            } else {
+                self.variables.get(key).cloned()
+            }
+        })
     }
     pub(super) fn graphic_type_for_location(
         &self,
@@ -96,13 +118,27 @@ impl<H: Host> Interpreter<H> {
         Ok(())
     }
     pub(super) fn set_variable(&mut self, name: &str, value: Value) -> Result<(), RuntimeError> {
-        let key = name.to_ascii_lowercase();
-        let location = self.location_for_name(&key);
-        self.write_location(&location, value)
+        with_variable_key(name, |key| {
+            if !matches!(value, Value::Graphic(Some(_))) {
+                if let Some(index) = self.local_frame_index(key) {
+                    if let Some(alias) = self.frames[index].aliases.get(key).cloned() {
+                        return self.write_location(&alias, value);
+                    }
+                    if let Some(slot) = self.frames[index].values.get_mut(key) {
+                        *slot = value;
+                        return Ok(());
+                    }
+                } else if let Some(slot) = self.variables.get_mut(key) {
+                    *slot = value;
+                    return Ok(());
+                }
+            }
+            let location = self.location_for_name(key);
+            self.write_location(&location, value)
+        })
     }
     pub(super) fn remove_variable(&mut self, name: &str) {
-        let key = name.to_ascii_lowercase();
-        let location = self.location_for_name(&key);
+        let location = self.location_for_name(name);
         match location {
             VariableLocation::Global(name) => {
                 self.variables.remove(&name);
@@ -157,8 +193,7 @@ impl<H: Host> Interpreter<H> {
         }
     }
     pub(super) fn variable_kind(&self, name: &str) -> VariableKind {
-        let key = name.to_ascii_lowercase();
-        self.kind_of_location(&self.location_for_name(&key))
+        self.kind_of_location(&self.location_for_name(name))
             .unwrap_or(VariableKind::Real)
     }
     pub(super) fn location_is_declared_as(

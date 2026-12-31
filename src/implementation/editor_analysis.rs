@@ -79,13 +79,15 @@ pub fn editor_analysis(
     if cancelled() || line == 0 {
         return None;
     }
-    let info = crate::inspect_source(source, cancelled)?
-        .into_iter()
-        .find(|item| item.line == line)?;
-    let column = source
+    let (_, raw) = source
         .lines()
-        .nth(line - 1)
-        .and_then(|raw| super::syntax::numbered_source_lines(raw).ok()?.pop())
+        .enumerate()
+        .take_while(|(index, _)| index % 256 != 0 || !cancelled())
+        .nth(line - 1)?;
+    let info = super::syntax::inspect_line(raw, line)?;
+    let column = super::syntax::numbered_source_lines(raw)
+        .ok()?
+        .pop()
         .map_or(1, |raw| raw.body_column);
     let construct = match info.construct {
         crate::SourceConstruct::Procedure => EditorConstruct::Procedure,
@@ -117,7 +119,7 @@ pub fn editor_analysis(
         }
     };
     let call = (construct == EditorConstruct::Call)
-        .then(|| crate::call_at(source, line, column))
+        .then(|| crate::call_at(raw, 1, column))
         .flatten()
         .map(EditorCall::from_parts);
     let result = EditorLine {

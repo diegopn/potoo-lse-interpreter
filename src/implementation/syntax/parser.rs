@@ -2,6 +2,7 @@ use super::*;
 use crate::catalog::keyword as kw;
 
 mod inspection;
+pub(in crate::implementation) use inspection::inspect_line;
 pub use inspection::{SourceConstruct, SourceLineInfo, SourceSymbol, inspect_source};
 
 #[derive(Clone, Debug)]

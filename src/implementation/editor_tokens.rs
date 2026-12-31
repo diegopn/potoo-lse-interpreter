@@ -12,15 +12,28 @@ pub enum EditorTokenKind {
     Identifier,
 }
 
+fn keyword_catalog() -> &'static [Vec<(&'static str, usize)>; 256] {
+    static CATALOG: std::sync::OnceLock<[Vec<(&str, usize)>; 256]> = std::sync::OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let mut buckets: [Vec<(&str, usize)>; 256] = std::array::from_fn(|_| Vec::new());
+        for &word in crate::LANGUAGE_KEYWORDS
+            .iter()
+            .chain(crate::BUILTIN_FUNCTIONS)
+        {
+            let first = word.as_bytes()[0].to_ascii_uppercase();
+            buckets[usize::from(first)].push((word, word.chars().count()));
+        }
+        for bucket in &mut buckets {
+            bucket.sort_unstable_by_key(|(word, _)| std::cmp::Reverse(word.len()));
+        }
+        buckets
+    })
+}
+
 /// Returns lexer tokens, including identifiers not in the language catalog.
 /// Open strings and comments are excluded. Cancellation discards partial results.
 pub fn editor_tokens(source: &str, cancelled: &dyn Fn() -> bool) -> Option<Vec<EditorToken>> {
-    let mut catalog: Vec<_> = crate::LANGUAGE_KEYWORDS
-        .iter()
-        .chain(crate::BUILTIN_FUNCTIONS)
-        .copied()
-        .collect();
-    catalog.sort_unstable_by_key(|word| std::cmp::Reverse(word.len()));
+    let catalog = keyword_catalog();
     let mut result = Vec::new();
     let mut base = 0;
     for line in source.split('\n') {
@@ -32,48 +45,49 @@ pub fn editor_tokens(source: &str, cancelled: &dyn Fn() -> bool) -> Option<Vec<E
             continue;
         }
 
-        let mut lexemes = Vec::new();
-        let collect = |range, word| lexemes.push((range, word));
-        super::syntax::lex_for_editor(line, collect, cancelled)?;
-        let bytes: Vec<_> = line
-            .char_indices()
-            .map(|(byte, _)| byte)
-            .chain(std::iter::once(line.len()))
-            .collect();
         let mut consumed = 0;
-        for (range, word) in lexemes {
+        let mut token_cancelled = false;
+        let mut collect = |range: std::ops::Range<usize>,
+                           bytes: std::ops::Range<usize>,
+                           word: bool| {
             if range.start < consumed {
-                continue;
+                return;
             }
             if cancelled() {
-                return None;
+                token_cancelled = true;
+                return;
             }
             let start = range.start;
             let mut end = range.end;
             let kind = if !word {
                 EditorTokenKind::Number
             } else {
-                let start_byte = bytes[start];
-                let end_byte = bytes[end];
-                let matched = catalog.iter().find_map(|keyword| {
-                    let candidate_end = start_byte.checked_add(keyword.len())?;
-                    let candidate = line.get(start_byte..candidate_end)?;
-                    if candidate_end < end_byte || !candidate.eq_ignore_ascii_case(keyword) {
-                        return None;
-                    }
-                    if keyword
-                        .as_bytes()
-                        .last()
-                        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-                        && line
-                            .as_bytes()
-                            .get(candidate_end)
-                            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-                    {
-                        return None;
-                    }
-                    Some(start + keyword.chars().count())
-                });
+                let start_byte = bytes.start;
+                let end_byte = bytes.end;
+                let first = line.as_bytes()[start_byte].to_ascii_uppercase();
+                let matched =
+                    catalog[usize::from(first)]
+                        .iter()
+                        .find_map(|&(keyword, characters)| {
+                            let candidate_end = start_byte.checked_add(keyword.len())?;
+                            let candidate = line.get(start_byte..candidate_end)?;
+                            if candidate_end < end_byte || !candidate.eq_ignore_ascii_case(keyword)
+                            {
+                                return None;
+                            }
+                            if keyword
+                                .as_bytes()
+                                .last()
+                                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                                && line
+                                    .as_bytes()
+                                    .get(candidate_end)
+                                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                            {
+                                return None;
+                            }
+                            Some(start + characters)
+                        });
                 if let Some(keyword_end) = matched {
                     end = keyword_end;
                     EditorTokenKind::Keyword
@@ -86,6 +100,10 @@ pub fn editor_tokens(source: &str, cancelled: &dyn Fn() -> bool) -> Option<Vec<E
                 range: base + start..base + end,
                 kind,
             });
+        };
+        super::syntax::lex_for_editor(line, &mut collect, cancelled)?;
+        if token_cancelled {
+            return None;
         }
         base += line.chars().count() + 1;
     }
