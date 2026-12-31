@@ -23,3 +23,14 @@ fn native_regions_handle_unicode_comments_and_open_literals() {
     );
     assert!(editor_regions(source, &|| true).is_none());
 }
+
+#[test]
+fn long_lines_can_be_cancelled_during_region_scanning() {
+    let source = format!("10 ECRIRE '{}", "é".repeat(20_000));
+    let checks = std::cell::Cell::new(0);
+    let cancelled = || {
+        checks.set(checks.get() + 1);
+        checks.get() > 3
+    };
+    assert!(editor_regions(&source, &cancelled).is_none());
+}

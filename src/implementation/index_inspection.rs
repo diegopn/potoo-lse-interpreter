@@ -203,9 +203,9 @@ fn literal_integer(expression: &Expr) -> Option<i64> {
 // Locations are matched only against names already recognized as index nodes
 // by the expression parser. Literal and comment regions are excluded.
 fn locate(chars: &[char], start: usize, name: &str) -> Option<usize> {
-    let name: Vec<_> = name.chars().collect();
+    let length = name.chars().count();
     for at in start..chars.len() {
-        let end = at.checked_add(name.len())?;
+        let end = at.checked_add(length)?;
         let Some(candidate) = chars.get(at..end) else {
             break;
         };
@@ -214,8 +214,8 @@ fn locate(chars: &[char], start: usize, name: &str) -> Option<usize> {
         }
         if !candidate
             .iter()
-            .zip(&name)
-            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+            .zip(name.chars())
+            .all(|(a, b)| a.eq_ignore_ascii_case(&b))
         {
             continue;
         }
@@ -336,6 +336,8 @@ pub fn constant_index_violations(source: &str) -> Vec<SourceIndexViolation> {
             }
         }
         let mut offset = 0;
+        let mut counted_bytes = 0;
+        let mut counted_chars = 0;
         for part in split_statements(&numbered.body) {
             let Some(relative) = numbered.body[offset..].find(part) else {
                 break;
@@ -347,7 +349,10 @@ pub fn constant_index_violations(source: &str) -> Vec<SourceIndexViolation> {
                 continue;
             }
             let trim_at = part.len() - part.trim_start().len();
-            let start = raw[..body_at + part_at + trim_at].chars().count();
+            let start_byte = body_at + part_at + trim_at;
+            counted_chars += raw[counted_bytes..start_byte].chars().count();
+            counted_bytes = start_byte;
+            let start = counted_chars;
             let end = start + statement.chars().count();
             let mut strings = HashSet::new();
             let mut booleans = HashSet::new();

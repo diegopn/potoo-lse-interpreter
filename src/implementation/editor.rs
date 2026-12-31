@@ -27,32 +27,18 @@ pub fn editor_regions(source: &str, cancelled: &dyn Fn() -> bool) -> Option<Vec<
                 closed: false,
             });
         } else {
-            let mut text = line;
-            let mut offset = 0;
-            loop {
-                let status =
-                    super::syntax::lex_with_regions(text, line_index + 1, |range, closed| {
-                        regions.push(SourceRegion {
-                            range: base + offset + range.start..base + offset + range.end,
-                            kind: SourceRegionKind::Literal,
-                            closed,
-                        });
+            super::syntax::lex_regions_for_editor(
+                line,
+                line_index + 1,
+                |range, closed| {
+                    regions.push(SourceRegion {
+                        range: base + range.start..base + range.end,
+                        kind: SourceRegionKind::Literal,
+                        closed,
                     });
-                let Err(error) = status else { break };
-                if error.message == "chaîne non terminée" {
-                    break;
-                }
-                let skip = error.span.column;
-                let Some((byte, character)) = text.char_indices().nth(skip.saturating_sub(1))
-                else {
-                    break;
-                };
-                text = &text[byte + character.len_utf8()..];
-                offset += skip;
-                if text.is_empty() {
-                    break;
-                }
-            }
+                },
+                cancelled,
+            )?;
         }
         base += line.chars().count() + 1;
     }

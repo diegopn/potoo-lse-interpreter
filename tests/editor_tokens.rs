@@ -78,3 +78,56 @@ fn lines_follow_numbered_comment_rules() {
         Some("30 AFFICHER '* text'")
     );
 }
+
+#[test]
+fn token_offsets_after_multibyte_literals_are_character_offsets() {
+    let source = "10 AFFICHER 'été🙂', aLlEr EN 20";
+    let chars: Vec<_> = source.chars().collect();
+    let tokens = editor_tokens(source, &|| false).unwrap();
+    let words: Vec<String> = tokens
+        .iter()
+        .map(|token| chars[token.range.clone()].iter().collect())
+        .collect();
+    assert!(words.iter().any(|word| word == "aLlEr EN"));
+    assert!(words.iter().any(|word| word == "20"));
+}
+
+#[test]
+fn catalog_keeps_longest_matches_and_identifier_boundaries() {
+    let source = "10 aFfIcHeR X; SI X ALORS ALLER EN 20; aFfIcHeRx";
+    let tokens = editor_tokens(source, &|| false).unwrap();
+    let words: Vec<_> = tokens
+        .iter()
+        .map(|token| {
+            let text: String = source
+                .chars()
+                .skip(token.range.start)
+                .take(token.range.len())
+                .collect();
+            (text, token.kind)
+        })
+        .collect();
+    assert!(words.contains(&("aFfIcHeR".into(), K::Keyword)));
+    assert!(words.contains(&("ALLER EN".into(), K::Keyword)));
+    assert!(words.contains(&("aFfIcHeRx".into(), K::Identifier)));
+}
+
+#[test]
+fn streamed_tokens_keep_unicode_offsets_and_compound_keywords() {
+    let source = "10 AFFICHER '🙂'; ALLER EN 20\n20 X <- .vrai.";
+    let tokens = editor_tokens(source, &|| false).unwrap();
+    let words: Vec<_> = tokens
+        .iter()
+        .map(|token| {
+            let word: String = source
+                .chars()
+                .skip(token.range.start)
+                .take(token.range.len())
+                .collect();
+            (word, token.kind)
+        })
+        .collect();
+    assert!(words.contains(&("ALLER EN".into(), K::Keyword)));
+    assert!(words.contains(&(".vrai.".into(), K::Keyword)));
+    assert!(!words.iter().any(|(word, _)| word.contains('🙂')));
+}

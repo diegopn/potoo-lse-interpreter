@@ -73,7 +73,7 @@ impl<H: Host> Interpreter<H> {
     }
     pub(super) fn array_reference(&self, name: &str) -> Result<ArrayReference, RuntimeError> {
         match self.get_variable(name) {
-            Some(Value::Array(array)) => Ok(array.clone()),
+            Some(Value::Array(array)) => Ok(array),
             Some(_) => Err(fail(format!("`{name}` n'est pas un tableau"))),
             None if self.array_is_declared(name) => {
                 Err(fail(format!("le tableau `{name}` n'a pas été alloué")))

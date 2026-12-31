@@ -146,95 +146,100 @@ pub fn inspect_source(source: &str, cancelled: &dyn Fn() -> bool) -> Option<Vec<
         if cancelled() {
             return None;
         }
-        let Ok(mut raw_lines) = numbered_source_lines(line) else {
-            continue;
-        };
-        let Some(raw) = raw_lines.pop() else { continue };
-        let line = index + 1;
-        if is_procedure_header(&raw.body) {
-            let Ok(header) = parse_procedure_header(&raw.body, line) else {
-                continue;
-            };
-            let parameters = header
-                .parameters
-                .iter()
-                .map(|name| {
-                    let mut parameter = symbol(
-                        name,
-                        if header.procedure_parameters.contains(name) {
-                            "PROCEDURE"
-                        } else {
-                            "?"
-                        },
-                    );
-                    parameter.by_reference = !header.by_value.contains(name)
-                        && !header.procedure_parameters.contains(name);
-                    parameter
-                })
-                .collect();
-            let mut identifiers = vec![header.name.clone()];
-            identifiers.extend(header.parameters.iter().cloned());
-            let mut locals = header.locals.iter().cloned().collect::<Vec<_>>();
-            locals.sort();
-            identifiers.extend(
-                locals
-                    .into_iter()
-                    .filter(|name| !header.parameters.contains(name)),
-            );
-            result.push(SourceLineInfo {
-                line,
-                construct: SourceConstruct::Procedure,
-                name: Some(header.name),
-                parameters,
-                variables: Vec::new(),
-                identifiers,
-            });
-            continue;
+        if let Some(info) = inspect_line(line, index + 1) {
+            result.push(info);
         }
-        // The strict program parser owns cross-line checks. Parse each line
-        // separately here to recover syntax facts around incomplete edits.
-        let mut strings = HashSet::new();
-        let mut booleans = HashSet::new();
-        let mut graphics = HashMap::new();
-        let mut arrays = HashMap::new();
-        let statements = split_statements(&raw.body)
-            .into_iter()
-            .filter(|part| !part.trim().is_empty())
-            .map(|part| {
-                parse_statement(
-                    part.trim(),
-                    line,
-                    &mut strings,
-                    &mut booleans,
-                    &mut graphics,
-                    &mut arrays,
-                )
+    }
+    (!cancelled()).then_some(result)
+}
+
+pub(in crate::implementation) fn inspect_line(
+    raw_line: &str,
+    line: usize,
+) -> Option<SourceLineInfo> {
+    let mut raw_lines = numbered_source_lines(raw_line).ok()?;
+    let raw = raw_lines.pop()?;
+    if is_procedure_header(&raw.body) {
+        let Ok(header) = parse_procedure_header(&raw.body, line) else {
+            return None;
+        };
+        let parameters = header
+            .parameters
+            .iter()
+            .map(|name| {
+                let mut parameter = symbol(
+                    name,
+                    if header.procedure_parameters.contains(name) {
+                        "PROCEDURE"
+                    } else {
+                        "?"
+                    },
+                );
+                parameter.by_reference =
+                    !header.by_value.contains(name) && !header.procedure_parameters.contains(name);
+                parameter
             })
-            .collect::<Result<Vec<_>, _>>();
-        let Ok(statements) = statements else { continue };
-        let Some(first) = statements.first() else {
-            continue;
-        };
-        let mut variables = Vec::new();
-        let mut identifiers = Vec::new();
-        for statement in &statements {
-            collect(statement, &mut variables, &mut identifiers);
-        }
-        let name = raw
-            .body
-            .split_whitespace()
-            .next()
-            .map(str::to_ascii_uppercase);
-        result.push(SourceLineInfo {
+            .collect();
+        let mut identifiers = vec![header.name.clone()];
+        identifiers.extend(header.parameters.iter().cloned());
+        let mut locals = header.locals.iter().cloned().collect::<Vec<_>>();
+        locals.sort();
+        identifiers.extend(
+            locals
+                .into_iter()
+                .filter(|name| !header.parameters.contains(name)),
+        );
+        return Some(SourceLineInfo {
             line,
-            construct: construct(first),
-            name,
-            parameters: Vec::new(),
-            variables,
+            construct: SourceConstruct::Procedure,
+            name: Some(header.name),
+            parameters,
+            variables: Vec::new(),
             identifiers,
         });
     }
-    (!cancelled()).then_some(result)
+    // The strict program parser owns cross-line checks. Parse each line
+    // separately here to recover syntax facts around incomplete edits.
+    let mut strings = HashSet::new();
+    let mut booleans = HashSet::new();
+    let mut graphics = HashMap::new();
+    let mut arrays = HashMap::new();
+    let statements = split_statements(&raw.body)
+        .into_iter()
+        .filter(|part| !part.trim().is_empty())
+        .map(|part| {
+            parse_statement(
+                part.trim(),
+                line,
+                &mut strings,
+                &mut booleans,
+                &mut graphics,
+                &mut arrays,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>();
+    let statements = statements.ok()?;
+    let Some(first) = statements.first() else {
+        return None;
+    };
+    let mut variables = Vec::new();
+    let mut identifiers = Vec::new();
+    for statement in &statements {
+        collect(statement, &mut variables, &mut identifiers);
+    }
+    let name = raw
+        .body
+        .split_whitespace()
+        .next()
+        .map(str::to_ascii_uppercase);
+    Some(SourceLineInfo {
+        line,
+        construct: construct(first),
+        name,
+        parameters: Vec::new(),
+        variables,
+        identifiers,
+    })
 }
 
 impl SourceSymbol {

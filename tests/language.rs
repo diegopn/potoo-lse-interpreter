@@ -40,6 +40,17 @@ fn public_api_parses_numbered_faire_loop() {
 }
 
 #[test]
+fn mixed_case_variables_and_reference_parameters_share_storage() {
+    let program = parse(
+        "10 x <- 1\n20 &Incr(x)\n30 y <- X\n100 PROCEDURE &INCR(A)\n110 a <- A + 1\n120 RETOUR",
+    )
+    .unwrap();
+    let execution = Interpreter::new(TestHost).run(&program).unwrap();
+    assert_eq!(execution.variables.get("x"), Some(&Value::Real(2.0)));
+    assert_eq!(execution.variables.get("y"), Some(&Value::Real(2.0)));
+}
+
+#[test]
 fn declarations_and_arrays_keep_symbol_updates_visible_to_later_statements() {
     let source =
         "10 CHAINE T\n20 BOOLEEN B\n30 TABLEAU N[2]\n40 T <- 'ok'\n50 B <- .VRAI.\n60 N[2] <- 7";

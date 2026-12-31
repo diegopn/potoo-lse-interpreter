@@ -9,15 +9,25 @@ pub(in crate::implementation) fn lex_with_regions(
     line: usize,
     literal: impl FnMut(std::ops::Range<usize>, bool),
 ) -> Result<Vec<Token>, Diagnostic> {
-    lex_inner(source, line, literal, |_, _| {}, None)
+    lex_inner(source, line, literal, |_, _, _| {}, None)
 }
 
 pub(in crate::implementation) fn lex_for_editor(
     source: &str,
-    lexeme: impl FnMut(std::ops::Range<usize>, bool),
+    lexeme: impl FnMut(std::ops::Range<usize>, std::ops::Range<usize>, bool),
     cancelled: &dyn Fn() -> bool,
 ) -> Option<()> {
     lex_inner(source, 1, |_, _| {}, lexeme, Some(cancelled)).ok()?;
+    (!cancelled()).then_some(())
+}
+
+pub(in crate::implementation) fn lex_regions_for_editor(
+    source: &str,
+    line: usize,
+    literal: impl FnMut(std::ops::Range<usize>, bool),
+    cancelled: &dyn Fn() -> bool,
+) -> Option<()> {
+    lex_inner(source, line, literal, |_, _, _| {}, Some(cancelled)).ok()?;
     (!cancelled()).then_some(())
 }
 
@@ -25,7 +35,7 @@ fn lex_inner(
     source: &str,
     line: usize,
     mut literal: impl FnMut(std::ops::Range<usize>, bool),
-    mut lexeme: impl FnMut(std::ops::Range<usize>, bool),
+    mut lexeme: impl FnMut(std::ops::Range<usize>, std::ops::Range<usize>, bool),
     cancelled: Option<&dyn Fn() -> bool>,
 ) -> Result<Vec<Token>, Diagnostic> {
     let mut at = 0;
@@ -52,12 +62,14 @@ fn lex_inner(
                         || literal[1..5].eq_ignore_ascii_case(b"FAUX"))
             })
         {
-            lexeme(token_column - 1..token_column + 5, true);
+            lexeme(token_column - 1..token_column + 5, at..at + 6, true);
             let literal = &source.as_bytes()[at + 1..at + 5];
-            tokens.push(Token {
-                kind: Tk::Boolean(literal.eq_ignore_ascii_case(b"VRAI")),
-                column: token_column,
-            });
+            if cancelled.is_none() {
+                tokens.push(Token {
+                    kind: Tk::Boolean(literal.eq_ignore_ascii_case(b"VRAI")),
+                    column: token_column,
+                });
+            }
             at += 6;
             column += 6;
             continue;
@@ -91,10 +103,12 @@ fn lex_inner(
                 column += 1;
                 kind = if c == '<' { Tk::Le } else { Tk::Ge };
             }
-            tokens.push(Token {
-                kind,
-                column: token_column,
-            });
+            if cancelled.is_none() {
+                tokens.push(Token {
+                    kind,
+                    column: token_column,
+                });
+            }
             continue;
         }
         if c == '\'' {
@@ -111,7 +125,9 @@ fn lex_inner(
                 if current == '\'' {
                     let next_at = at + current.len_utf8();
                     if source.get(next_at..).and_then(|tail| tail.chars().next()) == Some('\'') {
-                        text.push('\'');
+                        if cancelled.is_none() {
+                            text.push('\'');
+                        }
                         at = next_at + 1;
                         column += 2;
                         continue;
@@ -121,7 +137,9 @@ fn lex_inner(
                     closed = true;
                     break;
                 }
-                text.push(current);
+                if cancelled.is_none() {
+                    text.push(current);
+                }
                 at += current.len_utf8();
                 column += 1;
             }
@@ -138,10 +156,12 @@ fn lex_inner(
                     message: "chaîne non terminée".into(),
                 });
             }
-            tokens.push(Token {
-                kind: Tk::Text(text),
-                column: token_column,
-            });
+            if cancelled.is_none() {
+                tokens.push(Token {
+                    kind: Tk::Text(text),
+                    column: token_column,
+                });
+            }
             continue;
         }
         if c.is_ascii_digit() {
@@ -156,23 +176,21 @@ fn lex_inner(
                     break;
                 }
             }
-            lexeme(token_column - 1..column - 1, false);
+            lexeme(token_column - 1..column - 1, start..at, false);
             let raw = &source[start..at];
-            let number = if cancelled.is_some() {
-                raw.parse().unwrap_or(0.0)
-            } else {
-                raw.parse().map_err(|_| Diagnostic {
+            if cancelled.is_none() {
+                let number = raw.parse().map_err(|_| Diagnostic {
                     span: Span {
                         line,
                         column: token_column,
                     },
                     message: "constante numérique incorrecte".into(),
-                })?
-            };
-            tokens.push(Token {
-                kind: Tk::Real(number),
-                column: token_column,
-            });
+                })?;
+                tokens.push(Token {
+                    kind: Tk::Real(number),
+                    column: token_column,
+                });
+            }
             continue;
         }
         if c.is_ascii_alphabetic() {
@@ -187,7 +205,7 @@ fn lex_inner(
                     break;
                 }
             }
-            lexeme(token_column - 1..column - 1, true);
+            lexeme(token_column - 1..column - 1, start..at, true);
             let name = &source[start..at];
             if cancelled.is_none() && !valid_identifier(name) {
                 return Err(Diagnostic {
@@ -198,10 +216,12 @@ fn lex_inner(
                     message: "un identificateur LSE doit contenir une lettre suivie d'au plus quatre lettres ou chiffres".into(),
                 });
             }
-            tokens.push(Token {
-                kind: Tk::Name(name.to_owned()),
-                column: token_column,
-            });
+            if cancelled.is_none() {
+                tokens.push(Token {
+                    kind: Tk::Name(name.to_owned()),
+                    column: token_column,
+                });
+            }
             continue;
         }
         if cancelled.is_some() {
@@ -217,10 +237,12 @@ fn lex_inner(
             message: format!("caractère non documenté `{c}`"),
         });
     }
-    tokens.push(Token {
-        kind: Tk::Eof,
-        column,
-    });
+    if cancelled.is_none() {
+        tokens.push(Token {
+            kind: Tk::Eof,
+            column,
+        });
+    }
     Ok(tokens)
 }
 
